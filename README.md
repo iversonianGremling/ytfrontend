@@ -1,15 +1,14 @@
 # ytfrontend
 
-A self-hosted YouTube frontend. Uses [Invidious](https://github.com/iv-org/invidious) for discovery and metadata, [yt-dlp](https://github.com/yt-dlp/yt-dlp) for reliable stream extraction, and a FastAPI backend + React UI that live together in this repo.
+A self-hosted alternative for both youtube and spotify. Uses [Invidious](https://github.com/iv-org/invidious) for discovery and metadata, [yt-dlp](https://github.com/yt-dlp/yt-dlp) for reliable stream extraction, and a FastAPI backend + React UI that live together in this repo.
 
 ---
 
 ## Screenshots
 
-<!-- Drop screencaps into docs/screenshots/ and reference them here -->
-<!-- ![Home feed](docs/screenshots/feed.png) -->
-<!-- ![Watch page](docs/screenshots/watch.png) -->
-<!-- ![Music mode](docs/screenshots/music.png) -->
+![Home feed](docs/screenshots/feed.png)
+![Watch page](docs/screenshots/watch.png)
+![Music mode](docs/screenshots/music.png)
 
 ---
 
@@ -67,16 +66,16 @@ ytfrontend/
 
 ## Stack
 
-| Layer | Tech |
-|---|---|
-| Backend | Python 3 + FastAPI |
+| Layer    | Tech                                        |
+| -------- | ------------------------------------------- |
+| Backend  | Python 3 + FastAPI                          |
 | Frontend | React 18 + TypeScript + Vite + Tailwind CSS |
-| State | Zustand |
-| Routing | React Router v6 |
-| Streams | yt-dlp + ffmpeg |
+| State    | Zustand                                     |
+| Routing  | React Router v6                             |
+| Streams  | yt-dlp + ffmpeg                             |
 | Metadata | Invidious API, MusicBrainz, Spotify, Deezer |
-| Database | SQLite (via `aiosqlite`) |
-| Music | Bandcamp download, AcoustID recognition |
+| Database | SQLite (via `aiosqlite`)                    |
+| Music    | Bandcamp download, AcoustID recognition     |
 
 ---
 
@@ -106,14 +105,14 @@ uvicorn main:app --host 0.0.0.0 --port 8000
 
 **Required env vars** (see `.env.example`):
 
-| Variable | Description |
-|---|---|
-| `INVIDIOUS_URL` | URL of your Invidious instance |
-| `LISTEN_HOST` | Backend bind address |
-| `LISTEN_PORT` | Backend port |
-| `LASTFM_KEY` | Last.fm API key (music metadata) |
-| `DISCOGS_TOKEN` | Discogs token (music metadata) |
-| `YTDLP_CACHE_TTL` | Stream URL cache TTL in seconds |
+| Variable          | Description                      |
+| ----------------- | -------------------------------- |
+| `INVIDIOUS_URL`   | URL of your Invidious instance   |
+| `LISTEN_HOST`     | Backend bind address             |
+| `LISTEN_PORT`     | Backend port                     |
+| `LASTFM_KEY`      | Last.fm API key (music metadata) |
+| `DISCOGS_TOKEN`   | Discogs token (music metadata)   |
+| `YTDLP_CACHE_TTL` | Stream URL cache TTL in seconds  |
 
 ### Frontend
 
