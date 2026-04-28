@@ -45,3 +45,8 @@ test.html
 # OS
 .DS_Store
 Thumbs.db
+
+# Read only
+AGENTS.md
+PLAN.md
+TODO.md
