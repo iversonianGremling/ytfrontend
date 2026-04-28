@@ -1,0 +1,11 @@
+fastapi
+uvicorn[standard]
+httpx
+yt-dlp
+python-dotenv
+python-multipart
+requests
+requests-ratelimiter
+beautifulsoup4
+lxml
+bandcamp-downloader
