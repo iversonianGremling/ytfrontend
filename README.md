@@ -1,14 +1,17 @@
 # ytfrontend
 
-A self-hosted alternative for both youtube and spotify. Uses [Invidious](https://github.com/iv-org/invidious) for discovery and metadata, [yt-dlp](https://github.com/yt-dlp/yt-dlp) for reliable stream extraction, and a FastAPI backend + React UI that live together in this repo.
+A self-hosted alternative for both youtube and spotify. Uses [Invidious](https://github.com/iv-org/invidious) for discovery and metadata, [yt-dlp](https://github.com/yt-dlp/yt-dlp) for reliable stream extraction, and a FastAPI backend + React UI that live together in this repo. The project is still in development state.
 
 ---
 
 ## Screenshots
 
 ![Home feed](docs/screenshots/feed.png)
+_Figure 1 — Feed/homepage_
 ![Watch page](docs/screenshots/watch.png)
+_Figure 2 — Watch view_
 ![Music mode](docs/screenshots/music.png)
+_Figure 3 — Music view_
 
 ---
 
