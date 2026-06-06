@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import TenPointRating from '../components/TenPointRating'
 import VideoCard from '../components/VideoCard'
-import VideoOrganizerButton from '../components/VideoOrganizerButton'
+import CardActions from '../components/CardActions'
 import { api } from '../lib/api'
 import { autoFollowArtistAfterAlbumRating } from '../lib/musicFollow'
 import { musicArtistPath } from '../lib/musicNavigation'
@@ -164,6 +164,9 @@ export default function Playlist() {
   const [playlistRecsLoading, setPlaylistRecsLoading] = useState(false)
   const [playlistRecsSeeds, setPlaylistRecsSeeds] = useState<number | null>(null)
   const resumedRef = useRef(false)
+  const [songFilter, setSongFilter] = useState('')
+  const [songPage, setSongPage] = useState(1)
+  const SONGS_PER_PAGE = 20
 
   const playableVideos = useMemo(() => videos.filter((video) => !isUnavailableVideo(video)), [videos])
   const hiddenUnavailableCount = Math.max(0, videos.length - playableVideos.length)
@@ -187,6 +190,20 @@ export default function Playlist() {
   const bandcampAlbumUrl = (albumInfo?.album?.bandcamp_url || '').trim()
   const bandcampPrimary = Boolean(albumInfo?.album?.primary_target_kind === 'bandcamp' && bandcampAlbumUrl)
   const albumView = !!albumInfo?.album
+
+  const filteredSongs = useMemo(() => {
+    const q = songFilter.trim().toLowerCase()
+    return playableVideos
+      .map((video, i) => ({ video, originalIndex: i }))
+      .filter(({ video }) => !q || video.title?.toLowerCase().includes(q) || video.author?.toLowerCase().includes(q))
+  }, [playableVideos, songFilter])
+  const totalSongPages = Math.max(1, Math.ceil(filteredSongs.length / SONGS_PER_PAGE))
+  const pagedSongs = useMemo(
+    () => filteredSongs.slice((songPage - 1) * SONGS_PER_PAGE, songPage * SONGS_PER_PAGE),
+    [filteredSongs, songPage],
+  )
+
+  useEffect(() => { setSongPage(1) }, [songFilter, id])
 
   useEffect(() => {
     resumedRef.current = false
@@ -366,7 +383,7 @@ export default function Playlist() {
 
       {!loading && !error && playlist && (
         <div className="flex flex-col gap-4">
-          <section className={`border border-border bg-bg-2 p-4 ${albumView ? 'rounded-[12px]' : 'rounded-app'}`}>
+          <section className={`border border-border bg-bg-2 p-4 ${albumView ? 'rounded-card' : 'rounded-panel'}`}>
             <button type="button" className="secondary mb-3" onClick={handleBack}>
               ← Back
             </button>
@@ -378,7 +395,7 @@ export default function Playlist() {
                   alt=""
                   className={albumView
                     ? 'self-start w-full max-w-[280px] aspect-square object-cover bg-bg-3'
-                    : 'w-full max-w-[360px] aspect-video object-cover rounded-app border border-border'}
+                    : 'w-full max-w-[360px] aspect-video object-cover rounded-panel border border-border'}
                 />
               )}
 
@@ -529,13 +546,31 @@ export default function Playlist() {
           </section>
 
           <section className="flex flex-col gap-3">
-            {playableVideos.map((video, index) => {
+            <div className="flex h-10 items-center gap-2 rounded-panel border border-border/80 bg-bg-2 px-3">
+              <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0 text-text-2" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" />
+              </svg>
+              <input
+                value={songFilter}
+                onChange={(e) => setSongFilter(e.target.value)}
+                placeholder="Filter by song, artist…"
+                className="min-w-0 flex-1 border-none bg-transparent px-0 py-0 text-[13px] shadow-none focus:ring-0"
+                aria-label="Filter songs"
+              />
+              {songFilter && (
+                <button type="button" onClick={() => setSongFilter('')} className="shrink-0 text-text-2/60 hover:text-text-2" aria-label="Clear filter">
+                  <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M18 6 6 18M6 6l12 12" /></svg>
+                </button>
+              )}
+            </div>
+
+            {pagedSongs.map(({ video, originalIndex }) => {
               const thumbnail = albumInfo?.album?.cover_art || thumbFor(video)
               const isResumeTrack = playlistProgress?.current_video_id === video.videoId
               return (
                 <div
-                  key={`${video.videoId}-${index}`}
-                  className={`group flex items-center gap-2 rounded-[18px] border bg-bg-2 p-2 transition-colors duration-200 ${
+                  key={`${video.videoId}-${originalIndex}`}
+                  className={`group flex items-center gap-2 rounded-panel border bg-bg-2 p-2 transition-colors duration-200 ${
                     isResumeTrack
                       ? 'border-accent/45 shadow-[0_0_0_1px_rgba(255,255,255,0.04)]'
                       : 'border-border/80 hover:border-accent/25'
@@ -543,26 +578,29 @@ export default function Playlist() {
                 >
                   <button
                     type="button"
-                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-0 bg-transparent p-0 text-[12px] font-semibold tabular-nums text-text-2 transition-colors duration-200 hover:bg-bg-3/80 hover:text-text"
-                    onClick={() => startAt(index)}
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-0 bg-transparent p-0 text-text-2 transition-colors duration-200 hover:bg-bg-3/80 hover:text-accent"
+                    onClick={() => startAt(originalIndex)}
                     title="Play from here"
                   >
-                    {index + 1}
+                    <svg viewBox="0 0 20 20" fill="currentColor" className="h-4 w-4 translate-x-[1px]" aria-hidden="true">
+                      <path d="M5.5 4.5l10 5.5-10 5.5V4.5z" />
+                    </svg>
                   </button>
 
-                  <Link
-                    to={`/watch?v=${video.videoId}`}
-                    className="flex min-w-0 flex-1 items-center gap-3"
+                  <button
+                    type="button"
+                    className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                    onClick={() => startAt(originalIndex)}
                   >
                     <div
-                      className={`relative shrink-0 overflow-hidden rounded-[14px] bg-bg-3 ${
+                      className={`relative shrink-0 overflow-hidden rounded-panel bg-bg-3 ${
                         albumView
                           ? 'h-16 w-16 sm:h-[72px] sm:w-[72px]'
                           : 'aspect-video w-[min(9rem,40vw)] max-w-[40vw]'
                       }`}
                     >
                       {thumbnail && (
-                        <img src={thumbnail} alt="" className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]" />
+                        <img src={thumbnail} alt="" className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]" loading="lazy" />
                       )}
                       <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/55 via-black/5 to-transparent" />
                       {video.lengthSeconds ? (
@@ -574,6 +612,7 @@ export default function Playlist() {
 
                     <div className="min-w-0 flex-1">
                       <p className="line-clamp-2 text-[13px] font-semibold leading-[1.35] text-text">
+                        <span className="mr-1.5 tabular-nums text-text-2/40">{originalIndex + 1}.</span>
                         {video.title}
                       </p>
                       <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">
@@ -590,13 +629,42 @@ export default function Playlist() {
                         ) : null}
                       </div>
                     </div>
-                  </Link>
+                  </button>
                 </div>
               )
             })}
+
+            {filteredSongs.length === 0 && songFilter && (
+              <p className="text-[13px] text-text-2">No songs match "{songFilter}"</p>
+            )}
+
+            {totalSongPages > 1 && (
+              <div className="flex items-center justify-between gap-3 pt-1">
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() => setSongPage((p) => Math.max(1, p - 1))}
+                  disabled={songPage === 1}
+                >
+                  ← Previous
+                </button>
+                <span className="text-[12px] text-text-2">
+                  Page {songPage} of {totalSongPages}
+                  {songFilter ? ` · ${filteredSongs.length} results` : ''}
+                </span>
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() => setSongPage((p) => Math.min(totalSongPages, p + 1))}
+                  disabled={songPage === totalSongPages}
+                >
+                  Next →
+                </button>
+              </div>
+            )}
           </section>
 
-          <section className="flex flex-col gap-3 border border-border bg-bg-2 p-4 rounded-app">
+          <section className="flex flex-col gap-3 border border-border bg-bg-2 p-4 rounded-panel">
             <div>
               <p className="text-[11px] uppercase tracking-[0.22em] text-text-2">Similar music</p>
               <p className="mt-1 text-[12px] text-text-2">
@@ -639,14 +707,14 @@ export default function Playlist() {
                           ) : null}
                         </>
                       )}
-                      actions={(
-                        <VideoOrganizerButton
+                      actionBar={(
+                        <CardActions
                           video={{
-                            video_id: rec.video_id!,
+                            videoId: rec.video_id!,
                             title: rec.title,
-                            thumbnail: rec.thumbnail,
-                            duration: rec.lengthSeconds,
-                            author: rec.author,
+                            thumbnail: rec.thumbnail ?? undefined,
+                            duration: rec.lengthSeconds ?? undefined,
+                            author: rec.author ?? undefined,
                           }}
                         />
                       )}

@@ -106,7 +106,7 @@ function MusicJobRow({
   const pct = job.status === 'done' ? 100 : progressWidth(job.processed, job.total || 1)
 
   return (
-    <div className="rounded-[18px] border border-border/80 bg-bg-3/45 px-3 py-3">
+    <div className="rounded-panel border border-border/80 bg-bg-3/45 px-3 py-3">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -140,7 +140,7 @@ function MusicJobRow({
           ) : null}
           <button
             type="button"
-            className="rounded-full border border-transparent px-2 py-1 text-[11px] text-text-2 transition-colors hover:border-border hover:text-text"
+            className="ghost text-[11px] text-text-2 transition-colors hover:text-text"
             onClick={() => onDelete(job.id)}
             aria-label={`Remove job ${job.id}`}
           >
@@ -349,7 +349,7 @@ export function MusicProcessingSection({
       />
 
       {openComposer ? (
-        <div className="mt-4 rounded-[18px] border border-border/80 bg-bg-3/45 p-3">
+        <div className="mt-4 rounded-panel border border-border/80 bg-bg-3/45 p-3">
           <div className="flex flex-col gap-3">
             <p className="text-[11px] text-text-2">
               Pick a playlist to recognize music videos and add seed + recommended tracks to the Music library.
@@ -465,7 +465,7 @@ export function CrawlerAnalysisPanel({ className }: { className?: string }) {
             <span>{stats.retryable} retryable now</span>
           </div>
         ) : (
-          <p className="text-[11px] text-text-2">Loading crawler status...</p>
+          <div className="spinner-sm !py-2 !text-[11px]">Loading crawler status…</div>
         )}
       </div>
     </SectionCard>
@@ -616,7 +616,7 @@ export function TakeoutImportPanel({
         {latestJobs.length > 0 ? latestJobs.map((job) => {
           const pct = job.status === 'done' ? 100 : progressWidth(job.completed_steps, job.total_steps || 1)
           return (
-            <div key={job.id} className="rounded-[18px] border border-border/80 bg-bg-3/45 px-3 py-3">
+            <div key={job.id} className="rounded-panel border border-border/80 bg-bg-3/45 px-3 py-3">
               <div className="flex flex-wrap items-center gap-2">
                 <p className="text-[13px] font-semibold text-text">{job.source_name}</p>
                 <span className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${statusPill(job.status)}`}>

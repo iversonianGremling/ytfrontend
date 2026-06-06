@@ -15,7 +15,7 @@ from services.database import (
     get_video_media_override,
     set_video_media_override,
 )
-from services.invidious_client import api_get
+from services.invidious_client import api_get, api_get_with_camoufox_fallback, camoufox_get
 from services.music_client import (
     deezer_get_album_tracks,
     deezer_search_album,
@@ -481,10 +481,13 @@ async def video_info(video_id: str):
     # Invidious fetch and music-metadata work; formats will be ready (or close
     # to it) by the time the mux endpoint is called.
     asyncio.create_task(_bg_extract(video_id))
+    asyncio.create_task(_bg_storyboard(video_id))
+    asyncio.create_task(_bg_lq_download(video_id))
     try:
-        data = await api_get(f"/videos/{video_id}")
+        # Invidious → camoufox proxy (automatic fallback inside api_get_with_camoufox_fallback)
+        data = await api_get_with_camoufox_fallback(f"/videos/{video_id}")
     except Exception as inv_err:
-        logger.warning(f"[video_info] Invidious failed for {video_id}: {inv_err}, falling back to yt-dlp")
+        logger.warning(f"[video_info] Invidious+camoufox failed for {video_id}: {inv_err}, falling back to yt-dlp")
         try:
             data = await _ytdlp_video_meta(video_id)
         except Exception as ytdlp_err:
@@ -497,6 +500,22 @@ async def video_info(video_id: str):
 async def _bg_extract(video_id: str):
     try:
         await ytdlp_service.extract_formats(video_id)
+    except Exception:
+        pass
+
+
+async def _bg_storyboard(video_id: str):
+    try:
+        from services import storyboard_service
+        await storyboard_service.generate_bg(video_id)
+    except Exception:
+        pass
+
+
+async def _bg_lq_download(video_id: str):
+    try:
+        from services import lq_service
+        await lq_service.download_bg(video_id)
     except Exception:
         pass
 
@@ -753,6 +772,26 @@ async def local_stream(video_id: str, request: Request):
     return FileResponse(path, media_type=media_type, headers={"Accept-Ranges": "bytes"})
 
 
+@router.get("/{video_id}/lq/status")
+async def lq_status(video_id: str):
+    from services import lq_service
+    return lq_service.get_status(video_id)
+
+
+@router.get("/{video_id}/lq")
+async def lq_video(video_id: str):
+    from services import lq_service
+    path = lq_service.get_lq_path(video_id)
+    if not path:
+        raise HTTPException(status_code=404, detail="LQ file not ready")
+    media_type = "video/webm" if path.endswith(".webm") else "video/mp4"
+    return FileResponse(
+        path,
+        media_type=media_type,
+        headers={"Cache-Control": "no-cache", "Accept-Ranges": "bytes"},
+    )
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 
 async def _proxy_stream(url: str, range_header: str | None):
@@ -840,11 +879,16 @@ async def get_subtitle(video_id: str, label: str = Query(...)):
 
 
 def _add_vtt_padding(vtt: str) -> str:
-    """Inject line:85% into every cue so subtitles sit above the player controls."""
+    """Normalise cue positioning: strip any source position/align/line settings and
+    replace with centered, above-controls placement."""
+    import re
     lines = vtt.splitlines()
     out = []
     for line in lines:
-        if "-->" in line and "line:" not in line:
-            line = line.rstrip() + " line:85%"
+        if "-->" in line:
+            # Strip all positioning cue settings from the source (auto-generated captions
+            # frequently include position:X% that pins them to the left/right of the frame)
+            line = re.sub(r'\b(line|position|align|region|size):[^\s]+', '', line).rstrip()
+            line += " line:85% position:50% align:center"
         out.append(line)
     return "\n".join(out)

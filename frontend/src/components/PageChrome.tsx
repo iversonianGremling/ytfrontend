@@ -59,8 +59,8 @@ function cx(...values: Array<string | false | null | undefined>) {
 const toneClasses: Record<HeroTone, string> = {
   default: 'border-border bg-bg-3/80 text-text-2',
   accent: 'border-accent/30 bg-accent/12 text-accent',
-  success: 'border-emerald-400/25 bg-emerald-500/12 text-emerald-200',
-  warning: 'border-amber-400/25 bg-amber-500/12 text-amber-200',
+  success: 'border-success/30 bg-success/12 text-success',
+  warning: 'border-warning/30 bg-warning/12 text-warning',
 }
 
 export function PageHero({
@@ -181,8 +181,8 @@ export function SegmentedBar<T extends string>({
       className={cx(
         isTabs
           ? equalWidth
-            ? 'flex w-full items-center gap-1 rounded-[18px] border border-border/80 bg-bg-2/80 p-1'
-            : 'inline-flex flex-wrap items-center gap-1 rounded-[18px] border border-border/80 bg-bg-2/80 p-1'
+            ? 'flex w-full items-center gap-1'
+            : 'inline-flex flex-wrap items-center gap-1'
           : 'flex flex-wrap gap-2',
         className,
       )}
@@ -195,15 +195,15 @@ export function SegmentedBar<T extends string>({
             type="button"
             className={cx(
               isTabs
-                ? '!rounded-[12px] !px-4 !py-2 text-[13px] font-semibold tracking-[-0.01em] transition-colors duration-200'
+                ? '!rounded-none !border-none !px-4 !py-1.5 text-[13px] font-semibold tracking-[-0.01em] transition-colors duration-200'
                 : 'rounded-full px-3 py-1.5 text-[12px] font-medium transition-colors duration-200',
               isTabs && equalWidth ? 'flex-1 justify-center text-center' : '',
               active
                 ? isTabs
-                  ? '!border !border-border/80 !bg-bg-3 !text-text shadow-[0_10px_24px_rgba(0,0,0,0.18)]'
-                  : 'border-transparent bg-accent text-white'
+                  ? '!bg-bg-3 !text-text'
+                  : 'border-transparent bg-accent text-on-accent'
                 : isTabs
-                  ? '!border !border-transparent !bg-transparent !text-text-2 hover:!border-border/70 hover:!bg-bg-3/70 hover:!text-text'
+                  ? '!bg-transparent !text-text-2 hover:!bg-bg-3/70 hover:!text-text'
                   : 'border border-border bg-bg-3/70 text-text-2 hover:border-accent/35 hover:text-text',
             )}
             onClick={() => onChange(option.id)}

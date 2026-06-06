@@ -9,21 +9,13 @@ import Watch from './pages/Watch'
 import Channel from './pages/Channel'
 import Playlist from './pages/Playlist'
 import Feed from './pages/Feed'
-import Music from './pages/Music'
-import MusicArtist from './pages/MusicArtist'
-import MusicAlbum from './pages/MusicAlbum'
 import Library from './pages/Library'
 import CategoryPage from './pages/CategoryPage'
-import MusicLibrary from './pages/MusicLibrary'
-import MusicStats from './pages/MusicStats'
-import MixDetailPage, { MixesListPage } from './pages/Mixes'
-import Player from './components/Player'
+import RecentUploads from './pages/RecentUploads'
+import VideoPlayer from './components/VideoPlayer'
 import { useQueueStore } from './stores/queue'
-import { useMusicPanel } from './stores/musicPanel'
 import CategorySidebar from './components/CategorySidebar'
-import MusicSidebar from './components/MusicSidebar'
 import { usePlayerStore } from './stores/player'
-import { useSearchModeStore } from './stores/searchMode'
 import { api } from './lib/api'
 
 const cinemaViewKey = 'ytfront_cinema_view'
@@ -41,6 +33,7 @@ export default function App() {
   const [cinemaView, setCinemaView] = useState(readStoredCinemaView)
   const [backgroundLocation, setBackgroundLocation] = useState<Location | null>(null)
   const mainRef = useRef<HTMLElement>(null)
+  const prevQueuedVideoIdRef = useRef<string | null>(null)
 
   // Drag-to-minimize state
   const [playerDragY, setPlayerDragY] = useState(0)
@@ -49,9 +42,6 @@ export default function App() {
     active: false, started: false, startX: 0, startY: 0,
   })
 
-  const toggleMusicSidebar = useMusicPanel(s => s.toggleSidebar)
-  const searchMode = useSearchModeStore((s) => s.mode)
-  const isMusicRoute = location.pathname.startsWith('/music')
   const queue = useQueueStore((s) => s.queue)
   const queueIndex = useQueueStore((s) => s.queueIndex)
   const setQueueIndex = useQueueStore((s) => s.setQueueIndex)
@@ -60,21 +50,18 @@ export default function App() {
 
   const playerActive = usePlayerStore((s) => s.active)
   const playerVideoId = usePlayerStore((s) => s.videoId)
-  const playerMediaKind = usePlayerStore((s) => s.mediaKind)
-  const playerIsMusicVideo = usePlayerStore((s) => s.isMusicVideo)
-  const preferFullWatchOverride = usePlayerStore((s) => s.preferFullWatchOverride)
   const deactivatePlayer = usePlayerStore((s) => s.deactivatePlayer)
+  const cssFullscreen = usePlayerStore((s) => s.cssFullscreen)
   const setPreferFullWatchOverride = usePlayerStore((s) => s.setPreferFullWatchOverride)
-  const navSearchMusic = useSearchModeStore((s) => s.mode === 'music')
 
   const isWatchRoute = location.pathname === '/watch'
   const routeVideoId = isWatchRoute ? new URLSearchParams(location.search).get('v') : null
   /** Pasted / new-tab `/watch?v=…` — no prior route, so `backgroundLocation` was never set. */
   const watchDeeplinkExpanded = Boolean(isWatchRoute && routeVideoId && backgroundLocation === null)
-  /** Blurred page under the watch overlay for deep links (music home behind the overlay). */
+  /** Blurred page under the watch overlay for deep links (feed behind the overlay). */
   const watchDeeplinkBackdrop = useMemo<Location>(
     () => ({
-      pathname: '/music',
+      pathname: '/feed',
       search: '',
       hash: '',
       state: null,
@@ -84,38 +71,25 @@ export default function App() {
   )
   const resolvedBackgroundLocation = backgroundLocation
     ?? (watchDeeplinkExpanded ? watchDeeplinkBackdrop : null)
-  const shouldForceMiniMusic = Boolean(
-    isWatchRoute
-      && routeVideoId
-      && playerActive
-      && !playerIsMusicVideo
-      && (playerMediaKind === 'music' || navSearchMusic)
-      && !preferFullWatchOverride
-      && !watchDeeplinkExpanded,
-  )
-  const overlayWatch = isWatchRoute && !shouldForceMiniMusic && !!resolvedBackgroundLocation && !!routeVideoId
-  const routeContentLocation = (overlayWatch || shouldForceMiniMusic) && resolvedBackgroundLocation ? resolvedBackgroundLocation : location
+  const overlayWatch = isWatchRoute && !!resolvedBackgroundLocation && !!routeVideoId
+  const routeContentLocation = overlayWatch && resolvedBackgroundLocation ? resolvedBackgroundLocation : location
   const persistentVideoId = isWatchRoute ? routeVideoId : (playerActive ? playerVideoId : null)
-  const showMiniPlayer = Boolean(playerActive && playerVideoId && (!isWatchRoute || shouldForceMiniMusic))
+  const showMiniPlayer = Boolean(playerActive && playerVideoId && !isWatchRoute)
   const cinemaActive = !overlayWatch && isWatchRoute && cinemaView
-  const miniAsBottomBar = showMiniPlayer
-    && !playerIsMusicVideo
-    && (
-      isMusicRoute
-      || shouldForceMiniMusic
-      || navSearchMusic
-      || playerMediaKind === 'music'
-    )
+  // In the video app the mini player is always the corner card (never a bottom bar)
+  const miniAsBottomBar = false
   const overlayQueueOffsetClass = hasQueue
     ? (queueExpanded ? 'xl:right-[340px]' : 'xl:right-[56px]')
     : 'xl:right-0'
-  const playerRootClass = overlayWatch
-    ? `fixed left-0 right-0 ${overlayQueueOffsetClass} bottom-0 top-[calc(3.5rem+1px)] z-[110] flex min-h-0 flex-col overflow-y-auto overscroll-y-contain bg-[rgb(6,10,18)]`
-    : showMiniPlayer
-      ? miniAsBottomBar
-        ? 'fixed inset-x-0 bottom-0 z-[220]'
-        : 'fixed bottom-3 right-2 z-[200] w-[min(360px,calc(100vw-1rem))] sm:bottom-4 sm:right-4 sm:w-[360px]'
-      : `${cinemaActive ? 'w-full px-0 pt-2 sm:px-3 lg:px-4' : 'page-container'} ${hasQueue && queueExpanded ? 'xl:pr-[380px]' : ''}`
+  const playerRootClass = cssFullscreen && !showMiniPlayer
+    ? 'fixed left-0 right-0 bottom-0 top-[calc(3.5rem+1px)] z-[490] flex min-h-0 flex-col overflow-hidden bg-black'
+    : overlayWatch
+      ? `fixed left-0 right-0 ${overlayQueueOffsetClass} bottom-0 top-[calc(3.5rem+1px)] z-[110] flex min-h-0 flex-col overflow-y-auto overscroll-y-contain bg-bg`
+      : showMiniPlayer
+        ? miniAsBottomBar
+          ? 'fixed inset-x-0 bottom-0 z-[220]'
+          : 'fixed bottom-3 right-2 z-[200] w-[min(360px,calc(100vw-1rem))] sm:bottom-4 sm:right-4 sm:w-[360px]'
+        : `${cinemaActive ? 'w-full px-0 pt-2 sm:px-3 lg:px-4' : 'page-container'} ${hasQueue && queueExpanded ? 'xl:pr-[380px]' : ''}`
   const playerInnerClass = overlayWatch ? 'flex w-full flex-col px-0 pb-6 pt-0' : ''
   const playerShellClass = showMiniPlayer
     ? miniAsBottomBar
@@ -158,11 +132,14 @@ export default function App() {
     const body = document.body
     const prevHtmlOverflow = html.style.overflow
     const prevBodyOverflow = body.style.overflow
+    const savedScrollY = window.scrollY
+    window.scrollTo(0, 0)
     html.style.overflow = 'hidden'
     body.style.overflow = 'hidden'
     return () => {
       html.style.overflow = prevHtmlOverflow
       body.style.overflow = prevBodyOverflow
+      window.scrollTo(0, savedScrollY)
     }
   }, [overlayWatch])
 
@@ -175,11 +152,21 @@ export default function App() {
   }, [location.pathname])
 
   useEffect(() => {
+    const prevId = prevQueuedVideoIdRef.current
+    prevQueuedVideoIdRef.current = queuedVideoId
+
     if (!queuedVideoId) return
 
     const params = new URLSearchParams(location.search)
     if (location.pathname === '/watch' && params.get('v') !== queuedVideoId) {
-      navigate(`/watch?v=${queuedVideoId}`, { replace: true })
+      if (prevId !== queuedVideoId) {
+        // Queue index advanced → sync the URL to the new queued video.
+        navigate(`/watch?v=${queuedVideoId}`, { replace: true })
+      } else {
+        // URL changed by the user (e.g. clicked a recommendation) while a queue was
+        // active → the queue is now stale, drop it so navigation isn't blocked.
+        useQueueStore.getState().clearQueue()
+      }
     }
     /** Do not redirect away from /music, /channel, etc. while a queue is playing — that breaks in-app links (e.g. artist/album from Watch). */
   }, [location.pathname, location.search, navigate, queuedVideoId])
@@ -189,13 +176,10 @@ export default function App() {
       const tag = (e.target as HTMLElement)?.tagName
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
       if (e.key === 'q') handleQueueToggle()
-      if (e.key === 'm') {
-        if (searchMode === 'music') toggleMusicSidebar()
-      }
     }
     window.addEventListener('keydown', handleKey)
     return () => window.removeEventListener('keydown', handleKey)
-  }, [toggleMusicSidebar, hasQueue, queueExpanded, searchMode])
+  }, [hasQueue, queueExpanded])
 
   useEffect(() => {
     if (!hasQueue) {
@@ -283,7 +267,7 @@ export default function App() {
     setPreferFullWatchOverride(false)
     const target = backgroundLocation
       ? `${backgroundLocation.pathname}${backgroundLocation.search}${backgroundLocation.hash}`
-      : playerMediaKind === 'music' && !playerIsMusicVideo ? '/music' : '/feed'
+      : '/feed'
     runPlayerTransition(() => {
       navigate(target, backgroundLocation ? { replace: true } : undefined)
     })
@@ -299,21 +283,24 @@ export default function App() {
 
   return (
     <div className="flex min-h-screen min-h-[100dvh] flex-col">
-      <Navbar onToggleQueue={handleQueueToggle} />
+      <Navbar
+        onToggleQueue={handleQueueToggle}
+        watchOverlayActive={overlayWatch}
+        onContractWatch={handleMinimizePlayer}
+      />
 
       <div className="flex w-full flex-1 min-h-0">
-        {!cinemaActive && searchMode === 'video' ? <CategorySidebar /> : null}
-        {!cinemaActive && searchMode === 'music' ? <MusicSidebar /> : null}
+        {!cinemaActive ? <CategorySidebar /> : null}
         <div
           className={`flex w-full min-w-0 flex-1 px-0 ${
             hasQueue ? (cinemaActive ? 'gap-0' : 'gap-3') : ''
           } ${cinemaActive ? 'pb-4 sm:px-3 lg:px-4' : 'pb-5'}`}
         >
-        <div className="flex min-h-0 min-w-0 flex-1 justify-center">
+        <div className="flex min-h-0 min-w-0 flex-1">
         <main
           ref={mainRef}
           className={`relative w-full min-w-0 flex-1 overflow-x-hidden ${
-            cinemaActive ? 'max-w-[1860px]' : 'max-w-[1680px]'
+            cinemaActive ? 'max-w-[1860px] mx-auto' : ''
           } ${
             overlayWatch
               ? 'overflow-y-hidden overscroll-y-none'
@@ -352,7 +339,7 @@ export default function App() {
                   style={{ viewTransitionName: 'player-shell', touchAction: overlayWatch ? 'pan-x' : 'none' }}
                   data-player-drag-zone=""
                 >
-                  <Player
+                  <VideoPlayer
                     videoId={persistentVideoId}
                     mini={showMiniPlayer}
                     bottomBar={showMiniPlayer && miniAsBottomBar}
@@ -387,6 +374,7 @@ export default function App() {
             </div>
           ) : null}
 
+          <div style={overlayWatch ? { isolation: 'isolate' } : undefined}>
           <Routes location={routeContentLocation}>
             <Route path="/" element={<Feed actualLocation={location} />} />
             <Route path="/home" element={<Home />} />
@@ -402,18 +390,13 @@ export default function App() {
             />
             <Route path="/history" element={<Library initialPrimary="activity" />} />
             <Route path="/subscriptions" element={<Library initialPrimary="collections" initialCollection="subscriptions" />} />
+            <Route path="/subscriptions/recent" element={<RecentUploads />} />
             <Route path="/playlists" element={<Library initialPrimary="collections" initialCollection="playlists" />} />
             <Route path="/explore" element={<Feed initialMode="explore" actualLocation={location} />} />
             <Route path="/categories" element={<Library initialPrimary="collections" initialCollection="categories" />} />
             <Route path="/library/category/:id" element={<CategoryPage />} />
-            <Route path="/music/library" element={<MusicLibrary />} />
-            <Route path="/music/artist/:artistName" element={<MusicArtist />} />
-            <Route path="/music/album/:albumKey" element={<MusicAlbum />} />
-            <Route path="/music" element={<Music />} />
-            <Route path="/stats" element={<MusicStats />} />
-            <Route path="/mixes" element={<MixesListPage />} />
-            <Route path="/mixes/:mixId" element={<MixDetailPage />} />
           </Routes>
+          </div>
         </main>
         </div>
 
@@ -457,7 +440,7 @@ export default function App() {
                     <span className="block transition-transform duration-200">‹</span>
                   </button>
                   <span className="mt-3 text-[15px] text-text-2">≣</span>
-                  <span className="mt-3 rounded-full bg-accent px-2 py-1 text-[10px] font-semibold leading-none text-white">
+                  <span className="mt-3 rounded-full bg-accent px-2 py-1 text-[10px] font-semibold leading-none text-on-accent">
                     {queue.length}
                   </span>
                 </div>
@@ -473,12 +456,12 @@ export default function App() {
                 <aside
                   className={`
                   fixed right-0 top-0 h-screen w-full overflow-y-auto
-                  border-l border-border/80 bg-[rgba(8,12,22,0.96)] backdrop-blur-xl
+                  border-l border-border/80 bg-bg-2/96 backdrop-blur-xl
                   sm:w-[360px] xl:hidden
                   ${miniAsBottomBar ? 'z-[390]' : 'z-[160]'}
                 `}
                 >
-                  <div className="sticky top-0 z-10 flex items-center justify-between border-b border-border/80 bg-[rgba(8,12,22,0.92)] px-4 py-3">
+                  <div className="sticky top-0 z-10 flex items-center justify-between border-b border-border/80 bg-bg-2/92 px-4 py-3">
                     <span className="text-sm font-semibold tracking-[-0.02em] text-text">Queue</span>
                     <button
                       className="h-9 w-9 rounded-full px-0 py-0 text-lg text-text-2"

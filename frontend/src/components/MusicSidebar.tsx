@@ -1,12 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../lib/api'
-import { musicAlbumPath, musicArtistPath } from '../lib/musicNavigation'
 import { useMusicPanel } from '../stores/musicPanel'
 
-import type { MusicLibraryItem, MusicTagNode, MusicTopAlbumStat, MusicTopArtistStat } from '../types'
+import type { MusicTagNode } from '../types'
 
-type MusicSidebarTab = 'folders' | 'artists' | 'albums' | 'songs'
 type SortMode = 'name' | 'count'
 
 type FlatTagRow = {
@@ -56,18 +54,18 @@ function findSiblings(nodes: MusicTagNode[], parentId: number | null): MusicTagN
 export default function MusicSidebar() {
   const navigate = useNavigate()
   const { sidebarOpen, setSidebarOpen, selectedTagId, setSelectedTagId, setTagOrganizerOpen } = useMusicPanel()
-  const [tab, setTab] = useState<MusicSidebarTab>('folders')
   const [query, setQuery] = useState('')
   const [tags, setTags] = useState<MusicTagNode[]>([])
-  const [artists, setArtists] = useState<MusicTopArtistStat[]>([])
-  const [albums, setAlbums] = useState<MusicTopAlbumStat[]>([])
-  const [songs, setSongs] = useState<MusicLibraryItem[]>([])
   const [loading, setLoading] = useState(false)
   const [addMenuOpen, setAddMenuOpen] = useState(false)
   const [sortMode, setSortMode] = useState<SortMode>('name')
   const [expanded, setExpanded] = useState<Set<number>>(new Set())
   const [dragId, setDragId] = useState<number | null>(null)
   const [dragOverId, setDragOverId] = useState<number | null>(null)
+  const [dropIntoId, setDropIntoId] = useState<number | null>(null)
+  const dragGroupTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const didAutoSelectGroup = useRef(false)
+  const [dragHoverGroup, setDragHoverGroup] = useState<string | null>(null)
   const [groupFilter, setGroupFilter] = useState<string | null>(null)
   const [ctxMenu, setCtxMenu] = useState<{ tag: FlatTagRow; x: number; y: number } | null>(null)
   const [ctxRename, setCtxRename] = useState<{ id: number; name: string } | null>(null)
@@ -90,9 +88,6 @@ export default function MusicSidebar() {
         setTags(tagData)
         setExpanded((prev) => prev)
       }),
-      api.musicLibraryArtists({ limit: 140 }).then((res) => setArtists(res.artists ?? [])),
-      api.musicLibraryAlbums({ limit: 140 }).then((res) => setAlbums(res.albums ?? [])),
-      api.musicLibrary({ per_page: 140, page: 1 }).then((res) => setSongs(res.items ?? [])),
     ]).finally(() => setLoading(false))
   }, [])
 
@@ -165,6 +160,14 @@ export default function MusicSidebar() {
     loadData()
   }
 
+  async function handleDropInto(draggedId: number, targetId: number) {
+    setDragId(null)
+    setDragOverId(null)
+    setDropIntoId(null)
+    await api.moveMusicTag(draggedId, { parent_id: targetId, position: 0 })
+    loadData()
+  }
+
   function handleResizeStart(e: React.PointerEvent<HTMLDivElement>) {
     e.preventDefault()
     const startX = e.clientX
@@ -207,6 +210,13 @@ export default function MusicSidebar() {
     return [...groups].sort()
   }, [tags])
 
+  useEffect(() => {
+    if (allTagGroups.length > 0 && !didAutoSelectGroup.current) {
+      didAutoSelectGroup.current = true
+      setGroupFilter(allTagGroups[0])
+    }
+  }, [allTagGroups])
+
   const nodeSorter = useMemo(
     () => sortMode === 'name'
       ? (a: MusicTagNode, b: MusicTagNode) => a.name.localeCompare(b.name)
@@ -214,25 +224,22 @@ export default function MusicSidebar() {
     [sortMode],
   )
   const flatTags = useMemo(() => flattenExpandedTags(tags, expanded, 0, [], nodeSorter), [tags, expanded, nodeSorter])
+  const selectedTagGroupName = useMemo(() => {
+    if (selectedTagId == null) return null
+    return flattenExpandedTags(tags, new Set(tags.map((n) => n.id)), 0, []).find((t) => t.id === selectedTagId)?.groupName ?? null
+  }, [selectedTagId, tags])
   const q = query.trim().toLowerCase()
   const filteredTags = q
     ? flattenExpandedTags(tags, new Set(tags.map((n) => n.id)), 0, [], nodeSorter).filter((tag) => `${tag.groupName} ${tag.name}`.toLowerCase().includes(q))
     : flatTags
-  const filteredArtists = (q ? artists.filter((artist) => artist.artist.toLowerCase().includes(q)) : artists)
-    .sort((a, b) => sortMode === 'name' ? a.artist.localeCompare(b.artist) : b.track_count - a.track_count)
-  const filteredAlbums = (q ? albums.filter((album) => `${album.title} ${album.artist || ''}`.toLowerCase().includes(q)) : albums)
-    .sort((a, b) => sortMode === 'name' ? a.title.localeCompare(b.title) : b.track_count - a.track_count)
-  const filteredSongs = (q ? songs.filter((song) => `${song.track || song.title || ''} ${song.artist || ''}`.toLowerCase().includes(q)) : songs)
-    .sort((a, b) => sortMode === 'name'
-      ? (a.track || a.title || '').localeCompare(b.track || b.title || '')
-      : (b.listen_count || 0) - (a.listen_count || 0))
 
   if (!sidebarOpen) return null
 
   return (
     <>
+      <div className="fixed inset-0 z-[199] bg-black/50 md:hidden" onClick={() => setSidebarOpen(false)} />
       <aside
-        className="sticky top-[62px] flex h-[calc(100vh-62px)] shrink-0 flex-col overflow-hidden border-r border-border/80 bg-[rgba(8,12,22,0.97)] relative"
+        className="fixed inset-y-0 left-0 z-[200] flex shrink-0 flex-col overflow-hidden border-r border-border/80 bg-bg-2/97 md:sticky md:top-[62px] md:h-[calc(100vh-62px)] md:inset-y-[unset] md:left-[unset] md:z-auto"
         style={{ width: sidebarWidth }}
       >
         {/* Resize handle */}
@@ -242,15 +249,15 @@ export default function MusicSidebar() {
           title="Drag to resize"
         />
         <div className="border-b border-border/80 px-3 pb-2 pt-3">
-          <div className="mb-2 flex items-center gap-2">
-            <h2 className="flex-1 text-[22px] font-semibold tracking-[-0.02em] text-text">Library</h2>
-            <button type="button" onClick={() => setSortMode((prev) => prev === 'name' ? 'count' : 'name')} className="rounded-full border border-border px-2 py-1 text-[10px] text-text-2 hover:text-text">
+          <div className="mb-2 flex min-w-0 items-center gap-2">
+            <h2 className="min-w-0 flex-1 truncate text-[22px] font-semibold tracking-[-0.02em] text-text">Library</h2>
+            <button type="button" onClick={() => setSortMode((prev) => prev === 'name' ? 'count' : 'name')} className="shrink-0 rounded-full border border-border px-2 py-1 text-[10px] text-text-2 hover:text-text">
               {sortMode === 'name' ? 'A-Z' : 'Top'}
             </button>
             <button
               type="button"
               title="Organize tags"
-              className="flex h-8 w-8 items-center justify-center rounded-full text-text-2 hover:text-text"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full p-0 text-text-2 hover:text-text"
               onClick={() => setTagOrganizerOpen(true)}
             >
               <svg viewBox="0 0 20 20" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
@@ -259,90 +266,79 @@ export default function MusicSidebar() {
                 <path d="M16 11.5V8" />
               </svg>
             </button>
-            <div className="relative" ref={addMenuRef}>
-              <button type="button" className="flex h-8 w-8 items-center justify-center rounded-full bg-bg-3 text-[18px] text-text-2 hover:text-text" onClick={() => setAddMenuOpen((prev) => !prev)}>+</button>
+            <div className="relative shrink-0" ref={addMenuRef}>
+              <button type="button" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-bg-3 p-0 text-[18px] leading-none text-text-2 hover:text-text" onClick={() => setAddMenuOpen((prev) => !prev)}>+</button>
               {addMenuOpen ? (
-                <div className="absolute right-0 top-9 z-[210] w-40 rounded-[10px] border border-border/80 bg-bg-2 py-1 shadow-lg">
+                <div className="absolute right-0 top-9 z-[210] w-40 rounded-card border border-border/80 bg-bg-2 py-1 shadow-lg">
                   <button type="button" onClick={() => { setAddMenuOpen(false); navigate('/music/library') }} className="block w-full px-3 py-2 text-left text-[12px] text-text hover:bg-bg-3">Manage folders/tags</button>
-                  <button type="button" onClick={() => { setAddMenuOpen(false); navigate('/mixes') }} className="block w-full px-3 py-2 text-left text-[12px] text-text hover:bg-bg-3">New mix</button>
+                  <button type="button" onClick={() => { setAddMenuOpen(false); navigate('/music/mixes') }} className="block w-full px-3 py-2 text-left text-[12px] text-text hover:bg-bg-3">New mix</button>
                 </div>
               ) : null}
             </div>
-            <button type="button" onClick={() => setSidebarOpen(false)} className="flex h-8 w-8 items-center justify-center rounded-full text-[18px] text-text-2 hover:text-text">×</button>
+            <button type="button" onClick={() => setSidebarOpen(false)} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full p-0 text-[18px] leading-none text-text-2 hover:text-text">×</button>
           </div>
 
-          <div className="mb-2 flex gap-1">
-            {([
-              ['folders', 'Folders/Tags', (
-                <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-                </svg>
-              )],
-              ['artists', 'Artists', (
-                <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                  <circle cx="12" cy="8" r="4" />
-                  <path d="M4 20c0-4 3.6-7 8-7s8 3 8 7" />
-                </svg>
-              )],
-              ['albums', 'Albums', (
-                <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                  <circle cx="12" cy="12" r="9" />
-                  <circle cx="12" cy="12" r="3" />
-                </svg>
-              )],
-              ['songs', 'Songs', (
-                <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M9 18V5l12-2v13" />
-                  <circle cx="6" cy="18" r="3" />
-                  <circle cx="18" cy="16" r="3" />
-                </svg>
-              )],
-            ] as Array<[MusicSidebarTab, string, React.ReactNode]>).map(([id, label, icon]) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setTab(id)}
-                title={label}
-                className={`flex h-8 w-8 items-center justify-center rounded-full border-none transition-colors ${tab === id ? 'bg-accent text-white' : 'text-text-2 hover:bg-bg-3 hover:text-text'}`}
-              >
-                {icon}
-              </button>
-            ))}
-          </div>
-
-          <div className="rounded-[10px] border border-border/70 bg-bg-2/70 px-2">
+          <div className="rounded-card border border-border/70 bg-bg-2/70 px-2">
             <input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder={tab === 'folders' ? 'Search folders and tags' : `Search ${tab}`}
+              placeholder="Search folders and tags"
               className="w-full border-none bg-transparent py-1.5 text-[12px] shadow-none focus:ring-0"
             />
           </div>
         </div>
 
         {loading ? (
-          <div className="flex flex-1 items-center justify-center text-[12px] text-text-2">Loading…</div>
+          <div className="flex flex-1 items-center justify-center"><span className="spinner-sm">Loading…</span></div>
         ) : (
           <div className="min-h-0 flex-1 overflow-y-auto p-2">
-            {tab === 'folders' ? (
+            {(
               <>
                 {/* Group (metatag) filter chips */}
                 {allTagGroups.length > 1 && (
                   <div className="mb-1.5 flex flex-wrap gap-1 px-1">
-                    {allTagGroups.map((g) => (
-                      <button
-                        key={g}
-                        type="button"
-                        onClick={() => setGroupFilter(groupFilter === g ? null : g)}
-                        className={`rounded-full px-2 py-0.5 text-[11px] transition-colors border-none ${
-                          groupFilter === g
-                            ? 'bg-accent text-white hover:text-white'
-                            : 'bg-bg-3 text-text-2 hover:text-text'
-                        }`}
-                      >
-                        {g}
-                      </button>
-                    ))}
+                    {allTagGroups.map((g) => {
+                      const isFilter = groupFilter === g
+                      const isSelectedGroup = selectedTagGroupName === g
+                      const isDragHover = dragHoverGroup === g
+                      return (
+                        <button
+                          key={g}
+                          type="button"
+                          onClick={() => setGroupFilter(groupFilter === g ? null : g)}
+                          onDragOver={(e) => {
+                            e.preventDefault()
+                            if (dragId === null) return
+                            setDragHoverGroup(g)
+                            if (dragGroupTimerRef.current) return
+                            dragGroupTimerRef.current = setTimeout(() => {
+                              dragGroupTimerRef.current = null
+                              setDragHoverGroup(null)
+                              setGroupFilter(g)
+                            }, 300)
+                          }}
+                          onDragLeave={() => {
+                            setDragHoverGroup(null)
+                            if (dragGroupTimerRef.current) {
+                              clearTimeout(dragGroupTimerRef.current)
+                              dragGroupTimerRef.current = null
+                            }
+                          }}
+                          className={[
+                            'rounded-full px-2 py-0.5 text-[11px] transition-colors border-none',
+                            isFilter
+                              ? 'bg-accent text-on-accent hover:text-on-accent'
+                              : isDragHover
+                                ? 'bg-accent/40 text-white ring-1 ring-accent'
+                                : isSelectedGroup
+                                  ? 'bg-bg-3 text-accent ring-1 ring-accent/60'
+                                  : 'bg-bg-3 text-text-2 hover:text-text',
+                          ].join(' ')}
+                        >
+                          {g}
+                        </button>
+                      )
+                    })}
                   </div>
                 )}
 
@@ -359,7 +355,7 @@ export default function MusicSidebar() {
                         void api.moveMusicTag(dragId, { parent_id: null, position: 0 }).then(loadData)
                       }
                     }}
-                    className={`mb-2 flex items-center justify-center rounded-[8px] border-2 border-dashed py-1.5 text-[11px] transition-colors ${
+                    className={`mb-2 flex items-center justify-center rounded-control border-2 border-dashed py-1.5 text-[11px] transition-colors ${
                       dragOverId === -1 ? 'border-accent bg-accent/10 text-accent' : 'border-border/40 text-text-2/40'
                     }`}
                   >
@@ -379,15 +375,31 @@ export default function MusicSidebar() {
                         key={tag.id}
                         draggable={!q}
                         onDragStart={() => setDragId(tag.id)}
-                        onDragEnd={() => { setDragId(null); setDragOverId(null) }}
-                        onDragOver={(e) => { e.preventDefault(); setDragOverId(tag.id) }}
-                        onDragLeave={() => setDragOverId(null)}
-                        onDrop={(e) => { e.preventDefault(); if (dragId !== null && dragId !== tag.id) void handleDrop(dragId, tag.id, tag.parentId) }}
+                        onDragEnd={() => { setDragId(null); setDragOverId(null); setDropIntoId(null) }}
+                        onDragOver={(e) => {
+                          e.preventDefault()
+                          if (dragId === tag.id) return
+                          const rect = e.currentTarget.getBoundingClientRect()
+                          const intoZone = (e.clientY - rect.top) / rect.height > 0.5
+                          if (intoZone) { setDropIntoId(tag.id); setDragOverId(null) }
+                          else { setDragOverId(tag.id); setDropIntoId(null) }
+                        }}
+                        onDragLeave={() => { setDragOverId(null); setDropIntoId(null) }}
+                        onDrop={(e) => {
+                          e.preventDefault()
+                          if (dragId === null || dragId === tag.id) return
+                          if (dropIntoId === tag.id) void handleDropInto(dragId, tag.id)
+                          else void handleDrop(dragId, tag.id, tag.parentId)
+                        }}
                         onContextMenu={(e) => { e.preventDefault(); setCtxMenu({ tag, x: e.clientX, y: e.clientY }); setCtxRename(null); setCtxMergeTarget(null) }}
-                        className={`relative flex items-center gap-2 rounded-[8px] pr-2 py-2 transition-colors ${selectedTagId === tag.id ? 'bg-accent/15' : 'hover:bg-bg-3'} ${dragId === tag.id ? 'opacity-40' : ''}`}
+                        className={[
+                          'relative flex items-center gap-2 rounded-control pr-2 py-2 transition-colors',
+                          dropIntoId === tag.id ? 'ring-1 ring-accent bg-accent/10' : selectedTagId === tag.id ? 'bg-accent/15' : 'hover:bg-bg-3',
+                          dragId === tag.id ? 'opacity-40' : '',
+                        ].join(' ')}
                         style={{ paddingLeft: `${8 + tag.depth * 16}px` }}
                       >
-                        {dragOverId === tag.id && dragId !== tag.id && (
+                        {dragOverId === tag.id && dragId !== tag.id && dropIntoId !== tag.id && (
                           <div className="pointer-events-none absolute inset-x-2 top-0 h-[2px] rounded-full bg-accent" />
                         )}
                         {!q && (
@@ -405,7 +417,7 @@ export default function MusicSidebar() {
                         <button
                           type="button"
                           className="min-w-0 flex-1 items-start justify-start border-none bg-transparent p-0 text-left"
-                          onClick={() => { setSelectedTagId(selectedTagId === tag.id ? null : tag.id); navigate('/music/library') }}
+                          onClick={() => { setSelectedTagId(selectedTagId === tag.id ? null : tag.id); navigate('/music') }}
                         >
                           <p className={`truncate text-[13px] font-semibold leading-tight ${selectedTagId === tag.id ? 'text-accent' : 'text-text'}`}>{tag.name}</p>
                           <p className="mt-0.5 truncate text-[11px] leading-tight text-text-2">{tag.groupName} · {tag.itemCount} items</p>
@@ -424,88 +436,8 @@ export default function MusicSidebar() {
                   )
                 })()}
               </>
-            ) : null}
+            )}
 
-            {tab === 'artists' ? (
-              <>
-                {filteredArtists.length === 0 ? (
-                  <p className="px-2 py-2 text-[12px] text-text-2">No artists found.</p>
-                ) : (
-                  filteredArtists.map((artist) => (
-                    <button
-                      key={artist.artist_key || artist.artist}
-                      type="button"
-                      className="mb-1 flex w-full items-center gap-2 rounded-[10px] px-2 py-1.5 text-left hover:bg-bg-3"
-                      onClick={() => navigate(musicArtistPath(artist.artist))}
-                    >
-                      {artist.thumbnail ? (
-                        <img src={artist.thumbnail} alt={artist.artist} className="h-7 w-7 rounded-full object-cover" />
-                      ) : (
-                        <div className="flex h-7 w-7 items-center justify-center rounded-full border border-border/60 bg-bg-2/70 text-[10px] text-text-2">♪</div>
-                      )}
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-[12px] text-text">{artist.artist}</p>
-                        <p className="text-[10px] text-text-2">{artist.track_count} tracks · {artist.listens} listens</p>
-                      </div>
-                    </button>
-                  ))
-                )}
-              </>
-            ) : null}
-
-            {tab === 'albums' ? (
-              <>
-                {filteredAlbums.length === 0 ? (
-                  <p className="px-2 py-2 text-[12px] text-text-2">No albums found.</p>
-                ) : (
-                  filteredAlbums.map((album) => (
-                    <button
-                      key={album.album_key}
-                      type="button"
-                      className="mb-1 flex w-full items-center gap-2 rounded-[10px] px-2 py-1.5 text-left hover:bg-bg-3"
-                      onClick={() => navigate(musicAlbumPath({ album_key: album.album_key, title: album.title, artist: album.artist }))}
-                    >
-                      {album.thumbnail ? (
-                        <img src={album.thumbnail} alt={album.title} className="h-7 w-7 rounded-[6px] object-cover" />
-                      ) : (
-                        <div className="h-7 w-7 rounded-[6px] border border-border/60 bg-bg-2/70" />
-                      )}
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-[12px] text-text">{album.title}</p>
-                        <p className="truncate text-[10px] text-text-2">{album.artist || 'Unknown'} · {album.track_count} tracks</p>
-                      </div>
-                    </button>
-                  ))
-                )}
-              </>
-            ) : null}
-
-            {tab === 'songs' ? (
-              <>
-                {filteredSongs.length === 0 ? (
-                  <p className="px-2 py-2 text-[12px] text-text-2">No songs found.</p>
-                ) : (
-                  filteredSongs.map((song) => (
-                    <button
-                      key={`${song.id}-${song.video_id}`}
-                      type="button"
-                      className="mb-1 flex w-full items-center gap-2 rounded-[10px] px-2 py-1.5 text-left hover:bg-bg-3"
-                      onClick={() => navigate(`/watch?v=${song.video_id}`)}
-                    >
-                      {song.thumbnail ? (
-                        <img src={song.thumbnail} alt={song.track || song.title || song.video_id} className="h-7 w-12 rounded-[6px] object-cover" />
-                      ) : (
-                        <div className="h-7 w-12 rounded-[6px] border border-border/60 bg-bg-2/70" />
-                      )}
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-[12px] text-text">{song.track || song.title || song.video_id}</p>
-                        <p className="truncate text-[10px] text-text-2">{song.artist || song.author || 'Unknown'}</p>
-                      </div>
-                    </button>
-                  ))
-                )}
-              </>
-            ) : null}
           </div>
         )}
       </aside>
@@ -514,7 +446,7 @@ export default function MusicSidebar() {
       {ctxMenu && (
         <div
           ref={ctxMenuRef}
-          className="fixed z-[300] min-w-[180px] rounded-[12px] border border-border/80 bg-bg-2 py-1 shadow-[0_12px_32px_rgba(0,0,0,0.35)]"
+          className="fixed z-[300] min-w-[180px] rounded-card border border-border/80 bg-bg-2 py-1 shadow-[0_12px_32px_rgba(0,0,0,0.35)]"
           style={{ left: ctxMenu.x, top: ctxMenu.y }}
         >
           <p className="truncate px-3 py-1.5 text-[11px] font-semibold text-text">{ctxMenu.tag.name}</p>
@@ -528,16 +460,16 @@ export default function MusicSidebar() {
                 value={ctxRename.name}
                 onChange={(e) => setCtxRename({ ...ctxRename, name: e.target.value })}
                 onKeyDown={(e) => { if (e.key === 'Enter') void handleCtxRename(); if (e.key === 'Escape') setCtxRename(null) }}
-                className="w-full rounded-[8px] border border-border bg-bg-3 px-2 py-1 text-[12px] text-text outline-none focus:border-accent/50"
+                className="w-full rounded-control border border-border bg-bg-3 px-2 py-1 text-[12px] text-text outline-none focus:border-accent/50"
                 disabled={ctxBusy}
               />
               <div className="mt-1.5 flex gap-1.5">
-                <button type="button" disabled={ctxBusy} onClick={() => void handleCtxRename()} className="flex-1 rounded-[7px] bg-accent px-2 py-1 text-[11px] text-white disabled:opacity-60">Save</button>
-                <button type="button" onClick={() => setCtxRename(null)} className="rounded-[7px] border border-border px-2 py-1 text-[11px] text-text-2 hover:text-text">Cancel</button>
+                <button type="button" disabled={ctxBusy} onClick={() => void handleCtxRename()} className="flex-1 rounded-control bg-accent px-2 py-1 text-[11px] text-on-accent disabled:opacity-60">Save</button>
+                <button type="button" onClick={() => setCtxRename(null)} className="rounded-control border border-border px-2 py-1 text-[11px] text-text-2 hover:text-text">Cancel</button>
               </div>
             </div>
           ) : (
-            <button type="button" className="flex w-full items-center gap-2 px-3 py-2 text-left text-[12px] text-text hover:bg-bg-3"
+            <button type="button" className="flex w-full items-center justify-start gap-2 px-3 py-2 text-left text-[12px] text-text hover:bg-bg-3"
               onClick={() => setCtxRename({ id: ctxMenu.tag.id, name: ctxMenu.tag.name })}>
               <svg viewBox="0 0 16 16" className="h-4 w-4 shrink-0 text-text-2" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M11 2.5a1.414 1.414 0 0 1 2 2L5 13H3v-2L11 2.5z" />
@@ -553,17 +485,17 @@ export default function MusicSidebar() {
               <div className="max-h-40 overflow-y-auto">
                 {flatTags.filter((t) => t.id !== ctxMenu.tag.id).map((t) => (
                   <button key={t.id} type="button" disabled={ctxBusy}
-                    className="flex w-full items-center gap-1.5 rounded-[6px] px-2 py-1 text-left text-[11px] text-text hover:bg-bg-3 disabled:opacity-60"
+                    className="flex w-full items-center justify-start gap-1.5 rounded-control px-2 py-1 text-left text-[11px] text-text hover:bg-bg-3 disabled:opacity-60"
                     onClick={() => void handleCtxMerge(t.id)}>
                     <span className="truncate">{t.name}</span>
                     <span className="ml-auto shrink-0 text-text-2/60">{t.groupName}</span>
                   </button>
                 ))}
               </div>
-              <button type="button" onClick={() => setCtxMergeTarget(null)} className="mt-1 w-full rounded-[7px] border border-border px-2 py-1 text-[11px] text-text-2 hover:text-text">Cancel</button>
+              <button type="button" onClick={() => setCtxMergeTarget(null)} className="mt-1 w-full rounded-control border border-border px-2 py-1 text-[11px] text-text-2 hover:text-text">Cancel</button>
             </div>
           ) : (
-            <button type="button" className="flex w-full items-center gap-2 px-3 py-2 text-left text-[12px] text-text hover:bg-bg-3"
+            <button type="button" className="flex w-full items-center justify-start gap-2 px-3 py-2 text-left text-[12px] text-text hover:bg-bg-3"
               onClick={() => setCtxMergeTarget({ sourceId: ctxMenu.tag.id, sourceName: ctxMenu.tag.name })}>
               <svg viewBox="0 0 16 16" className="h-4 w-4 shrink-0 text-text-2" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M3 4h4l2 4H5m6-4h2v2M7 12h6m-3-3v6" />
@@ -576,7 +508,7 @@ export default function MusicSidebar() {
 
           {/* Delete */}
           <button type="button" disabled={ctxBusy}
-            className="flex w-full items-center gap-2 px-3 py-2 text-left text-[12px] text-red-400 hover:bg-red-500/10 disabled:opacity-60"
+            className="flex w-full items-center justify-start gap-2 px-3 py-2 text-left text-[12px] text-red-400 hover:bg-red-500/10 disabled:opacity-60"
             onClick={() => void handleCtxDelete(ctxMenu.tag.id)}>
             <svg viewBox="0 0 16 16" className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
               <path d="M4 4h8M6 4V3h4v1M5.5 4l.75 9h3.5l.75-9" />

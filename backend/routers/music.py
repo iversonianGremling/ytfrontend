@@ -1203,6 +1203,39 @@ def _duration_similarity(actual: int, expected: int) -> tuple[float, float | Non
     return round(score, 3), round(ratio, 3)
 
 
+def _sum_video_list_duration_seconds(videos: list | None) -> int:
+    total = 0
+    for item in videos or []:
+        if isinstance(item, dict):
+            total += int(item.get("lengthSeconds") or 0)
+    return total
+
+
+def _sum_bandcamp_tracks_duration_seconds(candidate: dict | None) -> int:
+    if not isinstance(candidate, dict):
+        return 0
+    total = 0
+    for track in candidate.get("bandcamp_tracks") or []:
+        if isinstance(track, dict):
+            total += int(track.get("duration") or 0)
+    return total
+
+
+def _resolve_album_total_duration_seconds(candidate: dict | None) -> int | None:
+    if not isinstance(candidate, dict):
+        return None
+    meta = int(candidate.get("metadata_total_duration") or 0)
+    if meta > 0:
+        return meta
+    pl = int(candidate.get("playlist_total_duration") or 0)
+    if pl > 0:
+        return pl
+    bc = _sum_bandcamp_tracks_duration_seconds(candidate)
+    if bc > 0:
+        return bc
+    return None
+
+
 def _merge_bandcamp_album_details(candidate: dict, details: dict) -> dict:
     merged = {**candidate}
     streamable_track_count = sum(
@@ -1335,6 +1368,8 @@ async def _playlist_candidate_integrity(candidate: dict, playlist: dict) -> dict
         "integrity_source": track_source or "",
         "playlist_track_count": playlist_track_count,
         "metadata_track_count": metadata_track_count,
+        "playlist_total_duration": playlist_total_duration,
+        "metadata_total_duration": metadata_total_duration,
         "matched_titles": matched_titles,
         "title_ratio": title_ratio,
         "count_score": round(count_score, 3),
@@ -1731,6 +1766,7 @@ def _build_album_base(
         "popularity_score": popularity_score,
         "library_score": library_score,
         "default_score": default_score,
+        "total_duration_seconds": _resolve_album_total_duration_seconds(candidate),
     }
 
 
@@ -1791,6 +1827,7 @@ def _build_metadata_album_group(candidate: dict) -> dict:
         "chronological_key": _chronological_key(album),
         "youtube_popularity": 0,
         "primary_target_kind": _primary_album_target_kind(album, "metadata"),
+        "total_duration_seconds": album.get("total_duration_seconds"),
         "variants": [],
     }
 
@@ -1872,6 +1909,10 @@ def _build_bandcamp_sidebar_recommendation_album_group(row: dict) -> dict | None
         "primary_target_kind": primary_kind,
         "variants": [],
     }
+
+    td = album.get("total_duration_seconds") or (int(row.get("lengthSeconds") or 0) if vid else None) or None
+    if td and td > 0:
+        group["total_duration_seconds"] = td
 
     if vid:
         vt = (row.get("title") or "").strip()
@@ -2073,6 +2114,7 @@ def _serialize_album_video_group(album_candidate: dict, video: dict, score: floa
         "primary_video_view_count": video.get("viewCount"),
         "primary_video_published": video.get("published"),
         "primary_video_is_full_album": bool(FULL_ALBUM_VIDEO_RE.search(video.get("title", "") or "")),
+        "total_duration_seconds": album.get("total_duration_seconds") or (int(video.get("lengthSeconds") or 0) or None),
         "variants": [],
     }
 
@@ -2256,6 +2298,10 @@ def _serialize_album_group(playlists: list[dict]) -> dict:
         ),
         reverse=True,
     )
+    total_sec = album.get("total_duration_seconds")
+    if not total_sec:
+        vsum = _sum_video_list_duration_seconds(primary.get("videos"))
+        total_sec = vsum if vsum > 0 else None
     return {
         "album_key": album.get("base_album_key") or album.get("album_key") or primary.get("playlistId"),
         "title": album.get("base_title") or album.get("title") or primary.get("title"),
@@ -2285,6 +2331,7 @@ def _serialize_album_group(playlists: list[dict]) -> dict:
         "primary_target_kind": _primary_album_target_kind(album, "playlist"),
         "primary_playlist_id": primary.get("playlistId"),
         "primary_playlist_title": primary.get("title"),
+        "total_duration_seconds": total_sec,
         "variants": variants,
     }
 
@@ -2578,6 +2625,9 @@ async def music_album_detail(
     album_group = await _resolve_artist_album_group(best_candidate)
     tracks, tracks_source = await _fetch_candidate_tracks(best_candidate)
     serialized_tracks = [_serialize_album_track(track) for track in tracks]
+    track_sum = sum(int(track.get("duration") or 0) for track in tracks if isinstance(track, dict))
+    if track_sum > 0 and not album_group.get("total_duration_seconds"):
+        album_group["total_duration_seconds"] = track_sum
 
     more_from_artist: list[dict] = []
     if best_candidate.get("artist"):
@@ -3380,14 +3430,15 @@ async def music_library_albums(
 
         where = "WHERE " + " AND ".join(filters)
 
+        _title_expr = "COALESCE(NULLIF(at.album_title, ''), NULLIF(ml.album, ''))"
         if sort_norm == "name":
-            order_by = "title COLLATE NOCASE ASC, artist COLLATE NOCASE ASC"
+            order_by = f"{_title_expr} COLLATE NOCASE ASC, artist COLLATE NOCASE ASC"
         elif sort_norm == "plays":
-            order_by = "listens DESC, title COLLATE NOCASE ASC"
+            order_by = f"listens DESC, {_title_expr} COLLATE NOCASE ASC"
         elif sort_norm == "recent":
-            order_by = "last_played DESC, title COLLATE NOCASE ASC"
+            order_by = f"last_played DESC, {_title_expr} COLLATE NOCASE ASC"
         else:
-            order_by = "track_count DESC, listens DESC, title COLLATE NOCASE ASC"
+            order_by = f"track_count DESC, listens DESC, {_title_expr} COLLATE NOCASE ASC"
 
         rows = conn.execute(
             f"""

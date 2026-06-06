@@ -2,6 +2,7 @@ import React, { startTransition, useDeferredValue, useEffect, useMemo, useState,
 import { useCategoryPanel } from '../stores/categoryPanel'
 import { useNavigate, Link, useLocation, type Location } from 'react-router-dom'
 import { api, catApi } from '../lib/api'
+import { dismissedFeedVideoIds } from '../lib/feedDismissed'
 import {
   FEED_BATCH_COUNT,
   FEED_BATCH_SIZE,
@@ -17,11 +18,11 @@ import {
 import { useQueueStore } from '../stores/queue'
 import { CrawlerInlineStatus } from '../components/CollectionTools'
 import VideoCard from '../components/VideoCard'
-import RatingControl from '../components/RatingControl'
-import VideoOrganizerButton from '../components/VideoOrganizerButton'
-import WatchLaterButton, { WATCH_LATER_CATEGORY_NAME } from '../components/WatchLaterButton'
-import type { ContinueWatchingItem, FeedItem, InvidiousVideo, WeightRule, FeedFilter, WhyResponse, CategoryNode, Playlist, Subscription, HistoryItem, ExploreResult, VideoRating } from '../types'
-import { EmptyState, SectionCard, SectionTitle, SegmentedBar } from '../components/PageChrome'
+import { cardMenuItemClass } from '../components/CardOverflowMenu'
+import CardActions from '../components/CardActions'
+import { WATCH_LATER_CATEGORY_NAME } from '../components/WatchLaterButton'
+import type { ContinueWatchingItem, FeedItem, InvidiousVideo, FeedFilter, WhyResponse, Playlist, Subscription, HistoryItem, ExploreResult, VideoRating } from '../types'
+import { EmptyState, SectionCard } from '../components/PageChrome'
 
 /** Same footprint as `VideoCard` `actionIconButtonClass` (h-8) so the feed action row aligns. */
 const feedActionButtonClass = 'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-0 bg-transparent p-0 text-[13px] font-semibold leading-none text-text-2 transition-colors duration-200 hover:bg-bg-3/80 hover:text-text'
@@ -40,6 +41,66 @@ const SUBSCRIPTION_FEED_POLL_MS = (() => {
 const WATCHED_HIDE_DAYS = 7
 
 const FAKE_WATCHED_STORAGE_KEY = 'ytfront_feed_fake_watched_v1'
+
+function EyeIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-[15px] w-[15px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
+  )
+}
+
+function EyeOffIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-[15px] w-[15px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
+      <line x1="1" y1="1" x2="23" y2="23" />
+    </svg>
+  )
+}
+
+function FunnelIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-[15px] w-[15px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
+    </svg>
+  )
+}
+
+function ChevronDownIcon({ className = 'h-[14px] w-[14px]' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M6 9l6 6 6-6" />
+    </svg>
+  )
+}
+
+function PlayTabIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-[15px] w-[15px]" fill="currentColor" aria-hidden="true">
+      <polygon points="5 3 19 12 5 21 5 3" />
+    </svg>
+  )
+}
+
+function ClockTabIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-[15px] w-[15px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="10" />
+      <polyline points="12 6 12 12 16 14" />
+    </svg>
+  )
+}
+
+function BellTabIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-[15px] w-[15px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+      <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+    </svg>
+  )
+}
 
 function loadFakeWatchedIdsFromStorage(): Set<string> {
   try {
@@ -83,7 +144,7 @@ function weightedRandomSeeds(items: HistoryItem[], maxSeeds = 12): ExploreSeed[]
 }
 
 function toVideoCard(item: FeedItem): InvidiousVideo {
-  const published = item.published_at ?? item.added_at
+  const published = item.published_at
   return {
     videoId: item.video_id,
     title: item.title,
@@ -97,7 +158,7 @@ function toVideoCard(item: FeedItem): InvidiousVideo {
 
 function ThumbUpIcon() {
   return (
-    <svg viewBox="0 0 24 24" className="h-[14px] w-[14px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg viewBox="0 0 24 24" className="h-[15px] w-[15px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M7 10v12" />
       <path d="M15.5 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.41-.59l5.72-5.71a1 1 0 0 1 1.7.71v3.17a2 2 0 0 1-.09.6Z" />
     </svg>
@@ -106,7 +167,7 @@ function ThumbUpIcon() {
 
 function ThumbDownIcon() {
   return (
-    <svg viewBox="0 0 24 24" className="h-[14px] w-[14px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg viewBox="0 0 24 24" className="h-[15px] w-[15px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M17 14V2" />
       <path d="M8.5 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.41.59l-5.72 5.71a1 1 0 0 1-1.7-.71v-3.17a2 2 0 0 1 .09-.6Z" />
     </svg>
@@ -152,8 +213,10 @@ function DislikeReasonPanel({
       )
       const { rating } = await api.getRating(item.video_id)
       if (rating == null) {
-        await api.setRating(item.video_id, 4 as VideoRating)
+        const impliedRating = reason === 'not_interesting' ? 3 : 4
+        await api.setRating(item.video_id, impliedRating as VideoRating)
       }
+      dismissedFeedVideoIds.add(item.video_id)
       if (reason === 'already_watched') {
         onMarkFakeWatched()
       }
@@ -167,7 +230,7 @@ function DislikeReasonPanel({
   }
 
   return (
-    <article className="rounded-[18px] border border-border/80 bg-bg-2 p-3 shadow-sm">
+    <article className="rounded-panel border border-border/80 bg-bg-2 p-3 shadow-sm">
       <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-text-2">Why dismiss this?</p>
       <p className="mt-1.5 line-clamp-2 text-[13px] font-semibold leading-snug text-text">{item.title}</p>
       <div className="mt-3 flex flex-col gap-1.5">
@@ -177,7 +240,7 @@ function DislikeReasonPanel({
             type="button"
             disabled={sending}
             onClick={() => submit(key)}
-            className="rounded-[12px] border border-border/80 bg-bg-3/60 px-3 py-2.5 text-left text-[12px] font-medium text-text transition-colors hover:border-accent/30 hover:bg-bg-3 disabled:opacity-50"
+            className="justify-start rounded-card border border-border/80 bg-bg-3/60 px-3 py-2.5 text-left text-[12px] font-medium text-text transition-colors hover:border-accent/30 hover:bg-bg-3 disabled:opacity-50"
           >
             {label}
           </button>
@@ -274,7 +337,7 @@ function FeedbackButtons({ videoId, category, authorId, onFeedbackChange, showUn
         disabled={loading}
         title={feedback === 1 ? 'Remove positive feedback' : 'Good recommendation'}
         aria-label={feedback === 1 ? 'Remove positive feedback' : 'Mark as good recommendation'}
-        className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-0 transition-colors duration-200 ${feedbackButtonClass(1)}`}
+        className={`inline-flex h-6 w-6 p-0 shrink-0 items-center justify-center rounded-full border-0 transition-colors duration-200 ${feedbackButtonClass(1)}`}
       >
         <ThumbUpIcon />
       </button>
@@ -284,7 +347,7 @@ function FeedbackButtons({ videoId, category, authorId, onFeedbackChange, showUn
         disabled={loading}
         title={feedback === -1 ? 'Remove negative feedback' : 'Bad recommendation'}
         aria-label={feedback === -1 ? 'Remove negative feedback' : 'Mark as bad recommendation'}
-        className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-0 transition-colors duration-200 ${feedbackButtonClass(-1)}`}
+        className={`inline-flex h-6 w-6 p-0 shrink-0 items-center justify-center rounded-full border-0 transition-colors duration-200 ${feedbackButtonClass(-1)}`}
       >
         <ThumbDownIcon />
       </button>
@@ -293,160 +356,13 @@ function FeedbackButtons({ videoId, category, authorId, onFeedbackChange, showUn
           type="button"
           onClick={() => handleFeedback(-1)}
           disabled={loading}
-          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-0 bg-transparent p-0 text-[15px] text-text-2 transition-colors duration-200 hover:bg-bg-3/80 hover:text-text"
+          className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-0 bg-transparent p-0 text-[13px] text-text-2 transition-colors duration-200 hover:bg-bg-3/80 hover:text-text"
           title="Undo"
           aria-label="Undo thumbs down"
         >
           ↺
         </button>
       ) : null}
-    </div>
-  )
-}
-
-function FeedRatingButton({ videoId }: { videoId: string }) {
-  const [rating, setRating] = useState<VideoRating | null>(null)
-  const [loading, setLoading] = useState(false)
-
-  useEffect(() => {
-    let cancelled = false
-    api.getRating(videoId).then((response) => {
-      if (!cancelled) setRating(response.rating)
-    }).catch(() => {})
-
-    return () => {
-      cancelled = true
-    }
-  }, [videoId])
-
-  async function handleRate(nextRating: number) {
-    if (loading) return
-    setLoading(true)
-    try {
-      const resolvedRating = rating === nextRating ? null : nextRating as VideoRating
-      if (resolvedRating == null) {
-        await api.removeRating(videoId)
-      } else {
-        await api.setRating(videoId, resolvedRating)
-      }
-      setRating(resolvedRating)
-    } catch (error) {
-      console.error('Failed to update feed rating:', error)
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  return (
-    <RatingControl
-      rating={rating}
-      loading={loading}
-      onChange={handleRate}
-      title={rating != null ? `Rated ${rating}/10` : 'Rate this video'}
-      size="sm"
-      direction="up"
-      variant="icon"
-      compact
-    />
-  )
-}
-
-const RULE_TYPES = ['keyword', 'genre', 'category', 'attribute', 'channel_id'] as const
-type RuleType = typeof RULE_TYPES[number]
-
-function WeightRulesPanel() {
-  const [rules, setRules] = useState<WeightRule[]>([])
-  const [open, setOpen] = useState(false)
-  const [ruleType, setRuleType] = useState<RuleType>('keyword')
-  const [matchValue, setMatchValue] = useState('')
-  const [multiplier, setMultiplier] = useState('2.0')
-  const [saving, setSaving] = useState(false)
-
-  useEffect(() => {
-    if (open) api.getWeightRules().then(setRules).catch(() => {})
-  }, [open])
-
-  async function addRule() {
-    const m = parseFloat(multiplier)
-    if (!matchValue.trim() || isNaN(m) || m <= 0) return
-    setSaving(true)
-    try {
-      await api.addWeightRule(ruleType, matchValue.trim().toLowerCase(), m)
-      await api.recomputeFeed()
-      setRules(await api.getWeightRules())
-      setMatchValue('')
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  async function removeRule(id: number) {
-    await api.deleteWeightRule(id)
-    await api.recomputeFeed()
-    setRules(await api.getWeightRules())
-  }
-
-  return (
-    <div className="surface-panel mb-4">
-      <button
-        className="w-full flex items-center justify-between px-3 py-2 text-[13px] text-text-2 hover:text-text"
-        onClick={() => setOpen(v => !v)}
-      >
-        <span>Tune recommendations</span>
-        <span className="text-xs">{open ? '▲' : '▼'}</span>
-      </button>
-      {open && (
-        <div className="px-3 pb-3 flex flex-col gap-3">
-          {/* Existing rules */}
-          {rules.length > 0 && (
-            <div className="flex flex-wrap gap-2">
-              {rules.map(r => (
-                <span key={r.id} className="flex items-center gap-1 text-[11px] bg-bg-3 px-2 py-0.5 rounded-full">
-                  <span className="text-text-2">{r.rule_type}:</span>
-                  <span>{r.match_value}</span>
-                  <span className="text-accent">×{r.multiplier}</span>
-                  <button onClick={() => removeRule(r.id)} className="text-text-2 hover:text-red-400 ml-0.5">✕</button>
-                </span>
-              ))}
-            </div>
-          )}
-          {rules.length === 0 && <p className="text-[12px] text-text-2">No rules yet. Add one to boost specific content.</p>}
-          {/* Add form */}
-          <div className="flex gap-2 flex-wrap items-end">
-            <select
-              value={ruleType}
-              onChange={e => setRuleType(e.target.value as RuleType)}
-              className="text-xs bg-bg-2 border border-border rounded px-2 py-1"
-            >
-              {RULE_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
-            </select>
-            <input
-              value={matchValue}
-              onChange={e => setMatchValue(e.target.value)}
-              placeholder={ruleType === 'keyword' ? 'e.g. metal' : ruleType === 'attribute' ? 'e.g. sleeping' : 'value'}
-              className="text-xs bg-bg-2 border border-border rounded px-2 py-1 flex-1 min-w-[120px]"
-            />
-            <span className="text-xs text-text-2">×</span>
-            <input
-              value={multiplier}
-              onChange={e => setMultiplier(e.target.value)}
-              type="number" step="0.5" min="0.1"
-              className="text-xs bg-bg-2 border border-border rounded px-2 py-1 w-16"
-            />
-            <button
-              onClick={addRule}
-              disabled={saving || !matchValue.trim()}
-              className="text-xs px-3 py-1 bg-accent text-white rounded disabled:opacity-50"
-            >
-              Add
-            </button>
-          </div>
-          <p className="text-[11px] text-text-2">
-            Boosts videos matching the rule in PPR scoring. <em>keyword: metal ×5</em> = metal-tagged videos are 5× stronger seeds.
-            <br />For <em>attribute</em>: final boost = multiplier × (your score / 10).
-          </p>
-        </div>
-      )}
     </div>
   )
 }
@@ -514,7 +430,7 @@ function SmallPill({
   return (
     <span className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0 text-[10px] ${toneClass}`}>
       <span className="max-w-[140px] truncate">{children}</span>
-      <button type="button" onClick={onRemove} className="leading-none opacity-80 hover:opacity-100">✕</button>
+      <button type="button" onClick={onRemove} className="ghost opacity-80 hover:opacity-100">✕</button>
     </span>
   )
 }
@@ -761,7 +677,7 @@ function FiltersPanel({
               onClick={() => setPickerMode(value)}
               className={`rounded-full px-3 py-1 text-[11px] transition-colors ${
                 pickerMode === value
-                  ? value === 'mix' ? 'bg-accent text-white' : 'bg-red-700 text-white'
+                  ? value === 'mix' ? 'bg-accent text-on-accent' : 'bg-red-700 text-white'
                   : 'text-text-2 hover:text-text'
               }`}
             >
@@ -805,13 +721,13 @@ function FiltersPanel({
           </div>
 
           {pickerQuery.trim() && suggestions.length > 0 ? (
-            <div className="absolute left-0 right-0 top-[calc(100%+6px)] z-[220] overflow-hidden rounded-[14px] border border-border bg-bg-2 shadow-lg">
+            <div className="absolute left-0 right-0 top-[calc(100%+6px)] z-[220] overflow-hidden rounded-panel border border-border bg-bg-2 shadow-lg">
               {suggestions.map((suggestion) => (
                 <button
                   key={`${suggestion.kind}:${suggestion.id}:${suggestion.matchValue ?? ''}`}
                   type="button"
                   onClick={() => void handleSuggestionSelect(suggestion)}
-                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-[12px] transition-colors hover:bg-bg-3"
+                  className="flex w-full items-center justify-start gap-2 px-3 py-2 text-left text-[12px] transition-colors hover:bg-bg-3"
                 >
                   <span className="text-text-2">
                     {suggestion.kind === 'playlist' ? '☰' : suggestion.kind === 'channel' ? '📡' : suggestion.kind === 'video' ? '▶' : '⌕'}
@@ -896,7 +812,7 @@ function FiltersPanel({
             type="button"
             onClick={() => void onCreateMix()}
             disabled={!seeds.length || mixLoading}
-            className="rounded-full bg-accent px-3 py-1.5 text-[11px] text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+            className="rounded-full bg-accent px-3 py-1.5 text-[11px] text-on-accent transition-opacity hover:opacity-90 disabled:opacity-50"
           >
             {mixLoading ? 'Building…' : 'Build mix'}
           </button>
@@ -915,20 +831,30 @@ function FiltersPanel({
   )
 }
 
-function WhySourceRating({ videoId, initialRating }: { videoId: string; initialRating?: number | null }) {
+/**
+ * Per-seed thumbs control in the "why" panel. Writes to the seed video's rating, which is what
+ * drives its weight in PPR (`rating_mult` in ppr_engine): boost = rating 8 (strong positive
+ * seed weight), block = rating 1 (zero seed weight + excludes the video from the feed). Toggling
+ * the active direction clears the rating back to neutral.
+ */
+function WhySourceThumbs({ videoId, initialRating }: { videoId: string; initialRating?: number | null }) {
   const [rating, setRating] = useState<number | null>(initialRating ?? null)
   const [saving, setSaving] = useState(false)
+  const isUp = rating != null && rating >= 6
+  const isDown = rating === 1
 
-  async function handleRate(n: number) {
+  async function apply(dir: 'up' | 'down') {
     if (saving) return
+    const active = dir === 'up' ? isUp : isDown
+    const next = active ? null : dir === 'up' ? 8 : 1
     setSaving(true)
     try {
-      if (rating === n) {
+      if (next == null) {
         await api.removeRating(videoId)
         setRating(null)
       } else {
-        await api.setRating(videoId, n)
-        setRating(n)
+        await api.setRating(videoId, next as VideoRating)
+        setRating(next)
       }
     } catch (e) {
       console.error(e)
@@ -937,25 +863,36 @@ function WhySourceRating({ videoId, initialRating }: { videoId: string; initialR
     }
   }
 
+  const base = 'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border transition-colors disabled:opacity-50'
   return (
-    <div
-      className="mt-1 flex flex-wrap items-center gap-1"
-      title={rating != null ? `Rated ${rating}/10` : 'Rate to influence future recommendations'}
-    >
-      {[1,2,3,4,5,6,7,8,9,10].map((n) => (
-        <button
-          key={n}
-          onClick={() => handleRate(n)}
-          disabled={saving}
-          title={n === 1 ? 'Block' : `${n}/10`}
-          className={`h-4 w-4 rounded-[4px] transition-colors ${
-            rating != null && n <= rating
-              ? n === 1 ? 'bg-red-600' : n <= 4 ? 'bg-orange-500' : n <= 6 ? 'bg-yellow-500' : 'bg-accent'
-              : 'bg-bg-3 hover:bg-border'
-          }`}
-        />
-      ))}
-      {rating != null && <span className="ml-1 text-[10px] text-text-2">{rating}/10</span>}
+    <div className="mt-1.5 flex items-center gap-1.5">
+      <button
+        type="button"
+        onClick={() => apply('up')}
+        disabled={saving}
+        title="Boost this seed — more recommendations like it"
+        aria-label="Boost this seed"
+        aria-pressed={isUp}
+        className={`${base} ${isUp ? 'border-accent/50 bg-accent/20 text-accent' : 'border-border bg-bg-2 text-text-2 hover:border-accent/40 hover:text-text'}`}
+      >
+        <svg viewBox="0 0 24 24" className="h-[15px] w-[15px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        onClick={() => apply('down')}
+        disabled={saving}
+        title="Block this seed — stop it influencing recommendations"
+        aria-label="Block this seed"
+        aria-pressed={isDown}
+        className={`${base} ${isDown ? 'border-red-500/50 bg-red-500/20 text-red-300' : 'border-border bg-bg-2 text-text-2 hover:border-red-400/40 hover:text-red-300'}`}
+      >
+        <svg viewBox="0 0 24 24" className="h-[15px] w-[15px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3zM17 2h2.67A2.31 2.31 0 0 1 22 4v7a2.31 2.31 0 0 1-2.33 2H17" />
+        </svg>
+      </button>
+      <span className="ml-0.5 text-[10px] text-text-2">{isUp ? 'Boosted' : isDown ? 'Blocked' : 'Adjust influence'}</span>
     </div>
   )
 }
@@ -986,7 +923,7 @@ function WhyPanel({ videoId, onClose }: { videoId: string; onClose: () => void }
 
   return (
     <div
-      className="absolute inset-0 z-20 rounded-[22px] bg-black/72 backdrop-blur-[2px]"
+      className="absolute inset-0 z-20 rounded-sheet bg-black/60"
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose()
       }}
@@ -995,7 +932,7 @@ function WhyPanel({ videoId, onClose }: { videoId: string; onClose: () => void }
         role="dialog"
         aria-modal="true"
         aria-labelledby={`why-panel-title-${videoId}`}
-        className="absolute inset-2 flex flex-col overflow-hidden rounded-[20px] border border-border bg-[rgba(8,12,22,0.98)] shadow-[0_24px_60px_rgba(0,0,0,0.42)] sm:inset-3"
+        className="absolute inset-2 flex flex-col overflow-hidden rounded-sheet border border-border bg-bg-2 shadow-[0_24px_60px_rgba(0,0,0,0.42)] sm:inset-3"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3 border-b border-border/80 px-3.5 py-3 sm:px-4 sm:py-3.5">
@@ -1016,9 +953,9 @@ function WhyPanel({ videoId, onClose }: { videoId: string; onClose: () => void }
 
         <div className="min-h-0 overflow-y-auto overscroll-contain px-3.5 py-3 sm:px-4 sm:py-4">
           {loading ? (
-            <div className="flex min-h-28 items-center justify-center text-[12px] italic text-text-2">Loading explanation…</div>
+            <div className="flex min-h-28 items-center justify-center"><span className="spinner-sm italic">Loading explanation…</span></div>
           ) : error ? (
-            <div className="rounded-[18px] border border-red-500/20 bg-red-500/10 px-4 py-3 text-[12px] text-red-300">{error}</div>
+            <div className="rounded-panel border border-red-500/20 bg-red-500/10 px-4 py-3 text-[12px] text-red-300">{error}</div>
           ) : !data ? null : (
             <div className="flex flex-col gap-3 text-[12px]">
               {data.sources.length > 0 ? (
@@ -1031,7 +968,7 @@ function WhyPanel({ videoId, onClose }: { videoId: string; onClose: () => void }
                     {data.sources.map((src) => (
                       <div
                         key={src.video_id}
-                        className="rounded-[16px] border border-border/80 bg-bg-2/80 px-3 py-2.5"
+                        className="rounded-panel border border-border/80 bg-bg-3 px-3 py-2.5"
                       >
                         <div className="flex flex-col gap-1">
                           <Link
@@ -1045,14 +982,14 @@ function WhyPanel({ videoId, onClose }: { videoId: string; onClose: () => void }
                           {src.factors.length > 0 ? (
                             <span className="break-words text-[10px] leading-4 text-accent sm:text-[11px] sm:leading-5">{src.factors.join(' · ')}</span>
                           ) : null}
-                          <WhySourceRating videoId={src.video_id} initialRating={src.rating} />
+                          <WhySourceThumbs videoId={src.video_id} initialRating={src.rating} />
                         </div>
                       </div>
                     ))}
                   </div>
                 </section>
               ) : (
-                <div className="rounded-[16px] border border-border/80 bg-bg-2/80 px-4 py-3 text-[12px] italic text-text-2">
+                <div className="rounded-panel border border-border/80 bg-bg-3 px-4 py-3 text-[12px] italic text-text-2">
                   No direct sources found in graph.
                 </div>
               )}
@@ -1064,7 +1001,7 @@ function WhyPanel({ videoId, onClose }: { videoId: string; onClose: () => void }
                     {data.top_weight_rules.map((r, i) => (
                       <div
                         key={i}
-                        className="rounded-[14px] border border-border/80 bg-bg-2/70 px-3 py-2 text-[10px] leading-5 text-text-2 sm:text-[11px]"
+                        className="rounded-panel border border-border/80 bg-bg-3 px-3 py-2 text-[10px] leading-5 text-text-2 sm:text-[11px]"
                       >
                         <span className="font-medium text-text">{r.rule_type}</span>: "{r.match_value}" ×{r.multiplier}
                       </div>
@@ -1080,6 +1017,47 @@ function WhyPanel({ videoId, onClose }: { videoId: string; onClose: () => void }
   )
 }
 
+function FeedCardActions({ item, whyOpen, onWhy, selectedCategory, onFeedbackChange, onDislikeIntent }: {
+  item: FeedItem
+  whyOpen: boolean
+  onWhy: () => void
+  selectedCategory: string | null
+  onFeedbackChange: (feedback: number | null) => void
+  onDislikeIntent: () => void
+}) {
+  return (
+    <CardActions
+      video={{
+        videoId: item.video_id,
+        title: item.title,
+        thumbnail: item.thumbnail ?? undefined,
+        duration: item.duration ?? undefined,
+        author: item.author ?? undefined,
+        authorId: item.author_id ?? undefined,
+      }}
+      rightSlot={
+        <FeedbackButtons
+          videoId={item.video_id}
+          category={selectedCategory ?? ''}
+          authorId={item.author_id}
+          onFeedbackChange={onFeedbackChange}
+          onDislikeIntent={onDislikeIntent}
+        />
+      }
+      extraOverflow={(close) => (
+        <button
+          type="button"
+          role="menuitem"
+          className={`${cardMenuItemClass} ${whyOpen ? 'text-accent' : ''}`}
+          onClick={() => { onWhy(); close() }}
+        >
+          <span className="inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border border-border text-[11px] font-semibold leading-none">?</span>
+          <span>Why this showed up</span>
+        </button>
+      )}
+    />
+  )
+}
 function FeedVideoCard({ item, whyOpen, onWhy, selectedCategory, onPlay, onMarkFakeWatched, markedWatchedLocally }: {
   item: FeedItem
   whyOpen: boolean
@@ -1091,13 +1069,26 @@ function FeedVideoCard({ item, whyOpen, onWhy, selectedCategory, onPlay, onMarkF
 }) {
   const [isMinimized, setIsMinimized] = useState(false)
   const [pickingDislikeReason, setPickingDislikeReason] = useState(false)
+  // A prior dislike (feedback=-1 already saved) can resurface from a warmed/cached feed batch
+  // even though the backend feed query excludes it. We only want the "Removed from
+  // recommendations" placeholder for the dislike the user just made this session; on reload a
+  // previously-dismissed item should silently drop out instead of showing the placeholder.
+  const [hiddenByPriorDislike, setHiddenByPriorDislike] = useState(false)
 
   function handleFeedbackChange(nextFeedback: number | null) {
-    setIsMinimized(nextFeedback === -1)
-    if (nextFeedback !== -1) {
-      setPickingDislikeReason(false)
+    if (nextFeedback === -1) {
+      // -1 only reaches here from the initial feedback fetch — in-session dislikes go through
+      // the reason panel and `onSubmitted`. So if we're not already showing the in-session
+      // placeholder, this is a previously-dismissed item resurfacing: hide it entirely.
+      if (!isMinimized) setHiddenByPriorDislike(true)
+      return
     }
+    setIsMinimized(false)
+    setHiddenByPriorDislike(false)
+    setPickingDislikeReason(false)
   }
+
+  if (hiddenByPriorDislike) return null
 
   if (pickingDislikeReason) {
     return (
@@ -1120,25 +1111,23 @@ function FeedVideoCard({ item, whyOpen, onWhy, selectedCategory, onPlay, onMarkF
   if (isMinimized) {
     return (
       <div className={`relative flex flex-col gap-1 ${whyOpen ? 'z-20' : ''}`}>
-        <article className="rounded-[18px] border border-red-500/20 bg-red-500/5 p-3">
+        <article className="flex h-full min-h-[120px] flex-col justify-center gap-2 rounded-panel border border-dashed border-border/70 bg-bg-2/50 p-3">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-text-2/70">
+                Removed from recommendations
+              </p>
               <Link
                 to={`/watch?v=${item.video_id}`}
-                className="line-clamp-1 text-[12px] font-semibold text-text hover:text-text"
+                className="mt-1 line-clamp-1 text-[12px] font-medium text-text-2 hover:text-text"
               >
                 {item.title}
               </Link>
-              <p className="mt-0.5 text-[11px] text-text-2">
-                Minimized after thumbs-down. Undo to restore it.
-              </p>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
-                className={`${feedActionButtonClass} ${
-                  whyOpen ? 'bg-accent/12 text-accent' : ''
-                }`}
+                className={`${feedActionButtonClass} ${whyOpen ? 'bg-accent/12 text-accent' : ''}`}
                 onClick={onWhy}
                 title="Why this showed up"
                 aria-label="Why this showed up"
@@ -1165,162 +1154,20 @@ function FeedVideoCard({ item, whyOpen, onWhy, selectedCategory, onPlay, onMarkF
       <VideoCard
         video={toVideoCard(item)}
         onPlay={onPlay}
-        actionStyle="icon"
         metaSecondary="published"
         markedWatchedLocally={markedWatchedLocally}
-        actions={(
-          <>
-            <WatchLaterButton videoId={item.video_id} />
-            <VideoOrganizerButton
-              iconOnly
-              video={{
-                video_id: item.video_id,
-                title: item.title,
-                thumbnail: item.thumbnail ?? undefined,
-                duration: item.duration ?? undefined,
-                author: item.author ?? undefined,
-                author_id: item.author_id ?? undefined,
-              }}
-              buttonClassName="h-8 w-8 shrink-0 rounded-full border-0 bg-transparent p-0 text-text-2 hover:bg-bg-3/80 hover:text-text"
-            />
-            <FeedRatingButton videoId={item.video_id} />
-            <button
-              type="button"
-              className={`${feedActionButtonClass} ${
-                whyOpen ? 'bg-accent/12 text-accent' : ''
-              }`}
-              onClick={onWhy}
-              title="Why this showed up"
-              aria-label="Why this showed up"
-            >
-              ?
-            </button>
-            <FeedbackButtons
-              videoId={item.video_id}
-              category={selectedCategory ?? ''}
-              authorId={item.author_id}
-              onFeedbackChange={handleFeedbackChange}
-              onDislikeIntent={() => setPickingDislikeReason(true)}
-            />
-          </>
-        )}
+        actionBar={
+          <FeedCardActions
+            item={item}
+            whyOpen={whyOpen}
+            onWhy={onWhy}
+            selectedCategory={selectedCategory}
+            onFeedbackChange={handleFeedbackChange}
+            onDislikeIntent={() => setPickingDislikeReason(true)}
+          />
+        }
       />
       {whyOpen && <WhyPanel videoId={item.video_id} onClose={onWhy} />}
-    </div>
-  )
-}
-
-function CategoryPanel({ selected, onSelect, onTreeChange }: {
-  selected: string | null
-  onSelect: (cat: string | null) => void
-  onTreeChange: () => void
-}) {
-  const [tree, setTree] = useState<CategoryNode[]>([])
-  const [open, setOpen] = useState(false)
-  const [newName, setNewName] = useState('')
-  const [newParent, setNewParent] = useState('')
-  const [allPaths, setAllPaths] = useState<string[]>([])
-  const [saving, setSaving] = useState(false)
-
-  function reload() {
-    api.getCategoryTree().then(setTree).catch(() => {})
-    api.getCategories().then(setAllPaths).catch(() => {})
-  }
-
-  useEffect(() => { if (open) reload() }, [open])
-
-  async function handleAdd() {
-    if (!newName.trim()) return
-    setSaving(true)
-    try {
-      await api.addCategory(newName.trim(), newParent, '')
-      setNewName('')
-      setNewParent('')
-      reload()
-      onTreeChange()
-    } finally { setSaving(false) }
-  }
-
-  async function handleDelete(path: string) {
-    await api.removeCategory(path)
-    if (selected === path || selected?.startsWith(path + '/')) onSelect(null)
-    reload()
-    onTreeChange()
-  }
-
-  function renderNode(node: CategoryNode, depth = 0): React.ReactNode {
-    const isSelected = selected === node.path || selected?.startsWith(node.path + '/')
-    return (
-      <div key={node.path} style={{ paddingLeft: depth * 12 }}>
-        <div className="flex items-center gap-1 py-0.5 group">
-          <button
-            className={`flex-1 text-left text-[12px] px-2 py-0.5 rounded transition-colors ${
-              selected === node.path ? 'bg-accent text-white' :
-              isSelected ? 'bg-accent/20 text-accent' :
-              'text-text-2 hover:text-text hover:bg-bg-3'
-            }`}
-            onClick={() => onSelect(selected === node.path ? null : node.path)}
-          >
-            {depth > 0 && <span className="text-text-2 mr-1">└</span>}
-            {node.name}
-          </button>
-          <button
-            className="opacity-0 group-hover:opacity-100 text-[10px] text-text-2 hover:text-red-400 px-1"
-            title="Delete"
-            onClick={() => handleDelete(node.path)}
-          >✕</button>
-        </div>
-        {node.children.map((child) => renderNode(child, depth + 1))}
-      </div>
-    )
-  }
-
-  return (
-    <div className="surface-panel mb-3">
-      <button
-        className="w-full flex items-center justify-between px-3 py-2 text-[13px] text-text-2 hover:text-text"
-        onClick={() => setOpen(v => !v)}
-      >
-        <span>Categories {selected ? <span className="text-accent">· {selected}</span> : ''}</span>
-        <span className="text-xs">{open ? '▲' : '▼'}</span>
-      </button>
-      {open && (
-        <div className="px-3 pb-3 flex flex-col gap-2">
-          <div className="flex flex-col gap-0.5 max-h-48 overflow-y-auto">
-            <button
-              className={`text-left text-[12px] px-2 py-0.5 rounded transition-colors ${selected === null ? 'bg-accent text-white' : 'text-text-2 hover:text-text hover:bg-bg-3'}`}
-              onClick={() => onSelect(null)}
-            >All</button>
-            {tree.map((node) => renderNode(node))}
-          </div>
-          <div className="flex gap-2 mt-1">
-            <input
-              value={newName}
-              onChange={e => setNewName(e.target.value)}
-              placeholder="New category name"
-              className="flex-1 text-xs bg-bg-2 border border-border rounded px-2 py-1"
-              onKeyDown={e => e.key === 'Enter' && handleAdd()}
-            />
-            <select
-              value={newParent}
-              onChange={e => setNewParent(e.target.value)}
-              className="text-xs bg-bg-2 border border-border rounded px-1 py-1"
-            >
-              <option value="">— top level —</option>
-              {allPaths.map(p => <option key={p} value={p}>{p}</option>)}
-            </select>
-            <button
-              className="btn-primary text-xs px-2 py-1"
-              onClick={handleAdd}
-              disabled={saving || !newName.trim()}
-            >Add</button>
-          </div>
-          <p className="text-[10px] text-text-2">
-            Categories are used as feed filters and can be boosted in "Tune recommendations".
-            Assign a video to a category on its watch page.
-          </p>
-        </div>
-      )}
     </div>
   )
 }
@@ -1366,7 +1213,7 @@ function CompactVideoStripCard({ video }: { video: InvidiousVideo }) {
       to={`/watch?v=${video.videoId}`}
       className="group block w-40 flex-shrink-0"
     >
-      <div className="relative overflow-hidden rounded-[12px] bg-bg-3">
+      <div className="relative overflow-hidden rounded-card bg-bg-3">
         {thumb ? (
           <img
             src={thumb}
@@ -1426,26 +1273,23 @@ function isVideoContinueItem(item: ContinueWatchingItem): item is ContinueWatchi
 function FeedSpotlightSection({
   visibleSubscriptionVideos,
   subscriptionLoading,
-  subscriptionRefreshing,
   subscriptionError,
   subscriptionVideosUnfiltered,
-  onRefreshSubscriptions,
 }: {
   visibleSubscriptionVideos: InvidiousVideo[]
   subscriptionLoading: boolean
-  subscriptionRefreshing: boolean
   subscriptionError: string | null
   subscriptionVideosUnfiltered: InvidiousVideo[]
-  onRefreshSubscriptions?: () => void
 }) {
   const navigate = useNavigate()
   const [tab, setTab] = useState<FeedSpotlightTab>('continue')
 
   const [continueItems, setContinueItems] = useState<ContinueWatchingItem[]>([])
   const [watchLaterVideos, setWatchLaterVideos] = useState<WatchLaterCarouselVideo[]>([])
+  const [watchLaterCategoryId, setWatchLaterCategoryId] = useState<number | null>(null)
 
   useEffect(() => {
-    api.continueWatching(20).then(setContinueItems).catch(() => {})
+    api.continueWatching(10).then(setContinueItems).catch(() => {})
   }, [])
 
   useEffect(() => {
@@ -1461,7 +1305,8 @@ function FeedSpotlightSection({
           if (!cancelled) setWatchLaterVideos([])
           return
         }
-        const raw = await catApi.videos(exact.id, true, 20, 0)
+        if (!cancelled) setWatchLaterCategoryId(exact.id)
+        const raw = await catApi.videos(exact.id, true, 10, 0)
         if (cancelled) return
         const list = (raw as WatchLaterCarouselVideo[]).filter((v) => typeof v?.video_id === 'string')
         setWatchLaterVideos(list)
@@ -1490,43 +1335,37 @@ function FeedSpotlightSection({
     )
   }
 
+  const SPOTLIGHT_TABS: Array<{ id: FeedSpotlightTab; icon: React.ReactNode; label: string }> = [
+    { id: 'continue', icon: <PlayTabIcon />, label: 'Continue watching' },
+    { id: 'watchLater', icon: <ClockTabIcon />, label: 'Watch Later' },
+    { id: 'subscriptions', icon: <BellTabIcon />, label: 'Subscriptions' },
+  ]
+
   return (
-    <SectionCard className="mb-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <SegmentedBar
-          value={tab}
-          onChange={setTab}
-          variant="tabs"
-          equalWidth
-          className="w-full min-w-0 sm:max-w-2xl"
-          options={[
-            { id: 'continue', label: 'Continue watching' },
-            { id: 'watchLater', label: 'Watch Later' },
-            { id: 'subscriptions', label: 'Subscriptions' },
-          ]}
-        />
-        {tab === 'subscriptions' ? (
-          <div className="flex shrink-0 flex-wrap items-center gap-2 self-start sm:self-auto">
+    <SectionCard className="mb-6 !p-0 overflow-hidden">
+      <div className="flex items-stretch border-b border-border/70">
+        <div className="flex flex-1 min-w-0 overflow-hidden rounded-t-panel">
+          {SPOTLIGHT_TABS.map(({ id, icon, label }, i) => (
             <button
+              key={id}
               type="button"
-              title="Re-fetch recent uploads from Invidious/RSS for stale channels (same as per-channel refresh on the subscriptions page)"
-              onClick={() => onRefreshSubscriptions?.()}
-              disabled={!onRefreshSubscriptions || subscriptionLoading}
-              className="rounded-full border border-border px-3 py-1 text-[11px] text-text-2 transition-colors hover:border-accent/35 hover:text-text disabled:cursor-not-allowed disabled:opacity-50"
+              onClick={() => setTab(id)}
+              className={`flex flex-1 min-w-0 items-center justify-center gap-1.5 px-3 py-2.5 text-[13px] font-semibold transition-colors duration-150 ${
+                i > 0 ? 'border-l border-border/70' : ''
+              } ${
+                tab === id
+                  ? 'bg-bg-3 text-text'
+                  : 'bg-transparent text-text-2 hover:bg-bg-3/50 hover:text-text'
+              }`}
             >
-              {subscriptionRefreshing ? 'Refreshing…' : 'Refresh uploads'}
+              {icon}
+              <span className="truncate">{label}</span>
             </button>
-            <Link
-              to="/subscriptions"
-              className="rounded-full border border-border px-3 py-1 text-[11px] text-text-2 transition-colors hover:border-accent/35 hover:text-text"
-            >
-              Browse subscriptions
-            </Link>
-          </div>
-        ) : null}
+          ))}
+        </div>
       </div>
 
-      <div className="mt-4">
+      <div className="p-3 sm:p-3.5">
         {tab === 'continue' ? (
           continueItems.length === 0 ? (
             <EmptyState
@@ -1535,7 +1374,7 @@ function FeedSpotlightSection({
               className="border-none bg-transparent py-6"
             />
           ) : (
-            <div className="flex gap-3 overflow-x-auto pb-2" style={{ scrollbarWidth: 'thin' }}>
+            <div className="flex gap-3 overflow-x-auto overscroll-x-contain pb-2 snap-x [-webkit-overflow-scrolling:touch] [&>*]:snap-start" style={{ scrollbarWidth: 'thin' }}>
               {continueItems.map((item) => {
                 if (isVideoContinueItem(item)) {
                   const pct = item.duration ? Math.min(100, (item.position / item.duration) * 100) : 0
@@ -1550,11 +1389,11 @@ function FeedSpotlightSection({
                       <div className="relative overflow-hidden rounded">
                         <img src={thumb} alt={item.title || ''} className="aspect-video w-full object-cover" loading="lazy" />
                         <div className="absolute bottom-0 left-0 right-0 h-1 bg-white/20">
-                          <div className="h-full bg-red-500" style={{ width: `${pct}%` }} />
+                          <div className="h-full bg-accent" style={{ width: `${pct}%` }} />
                         </div>
                         <button
                           type="button"
-                          className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-black/70 text-[10px] text-white opacity-0 transition-opacity hover:bg-black group-hover:opacity-100"
+                          className="absolute right-1 top-1 flex h-6 w-6 sm:h-5 sm:w-5 items-center justify-center rounded-full bg-black/70 text-[11px] text-white opacity-100 transition-opacity hover:bg-black sm:opacity-0 sm:group-hover:opacity-100"
                           onClick={(e) => removeContinueItem(e, item)}
                           title="Remove"
                         >
@@ -1597,17 +1436,17 @@ function FeedSpotlightSection({
                     <div className="relative overflow-hidden rounded">
                       <img src={thumb} alt={item.title || ''} className="aspect-video w-full object-cover" loading="lazy" />
                       <div className="absolute bottom-0 left-0 right-0 h-1 bg-white/20">
-                        <div className="h-full bg-red-500" style={{ width: `${pct}%` }} />
+                        <div className="h-full bg-accent" style={{ width: `${pct}%` }} />
                       </div>
                       <button
                         type="button"
-                        className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-black/70 text-[10px] text-white opacity-0 transition-opacity hover:bg-black group-hover:opacity-100"
+                        className="absolute right-1 top-1 flex h-6 w-6 sm:h-5 sm:w-5 items-center justify-center rounded-full bg-black/70 text-[11px] text-white opacity-100 transition-opacity hover:bg-black sm:opacity-0 sm:group-hover:opacity-100"
                         onClick={(e) => removeContinueItem(e, item)}
                         title="Remove"
                       >
                         ✕
                       </button>
-                      <span className="absolute left-1.5 top-1.5 rounded-full bg-accent px-1.5 py-0.5 text-[10px] font-medium text-white">
+                      <span className="absolute left-1.5 top-1.5 rounded-full bg-accent px-1.5 py-0.5 text-[10px] font-medium text-on-accent">
                         {item.kind === 'album' ? 'Album' : 'Playlist'}
                       </span>
                     </div>
@@ -1624,6 +1463,13 @@ function FeedSpotlightSection({
                   </div>
                 )
               })}
+              <Link
+                to="/history"
+                className="flex w-40 flex-shrink-0 flex-col items-center justify-center gap-1 rounded-card border border-dashed border-border/70 bg-bg-2/50 px-3 py-4 text-text-2 transition-colors hover:border-accent/40 hover:bg-bg-2 hover:text-text"
+              >
+                <span className="text-[20px] leading-none">→</span>
+                <span className="text-[12px] font-medium">See all</span>
+              </Link>
             </div>
           )
         ) : null}
@@ -1636,7 +1482,7 @@ function FeedSpotlightSection({
               className="border-none bg-transparent py-6"
             />
           ) : (
-            <div className="flex gap-3 overflow-x-auto pb-2" style={{ scrollbarWidth: 'thin' }}>
+            <div className="flex gap-3 overflow-x-auto overscroll-x-contain pb-2 snap-x [-webkit-overflow-scrolling:touch] [&>*]:snap-start" style={{ scrollbarWidth: 'thin' }}>
               {watchLaterVideos.map((v) => {
                 const thumb = v.thumbnail || `https://i.ytimg.com/vi/${v.video_id}/hqdefault.jpg`
                 return (
@@ -1653,6 +1499,15 @@ function FeedSpotlightSection({
                   </div>
                 )
               })}
+              {watchLaterCategoryId != null && (
+                <Link
+                  to={`/library/category/${watchLaterCategoryId}`}
+                  className="flex w-40 flex-shrink-0 flex-col items-center justify-center gap-1 rounded-card border border-dashed border-border/70 bg-bg-2/50 px-3 py-4 text-text-2 transition-colors hover:border-accent/40 hover:bg-bg-2 hover:text-text"
+                >
+                  <span className="text-[20px] leading-none">→</span>
+                  <span className="text-[12px] font-medium">See all</span>
+                </Link>
+              )}
             </div>
           )
         ) : null}
@@ -1677,10 +1532,24 @@ function FeedSpotlightSection({
               />
             ) : null}
             {visibleSubscriptionVideos.length > 0 ? (
-              <div className="flex gap-3 overflow-x-auto pb-2" style={{ scrollbarWidth: 'thin' }}>
+              <div className="flex gap-3 overflow-x-auto overscroll-x-contain pb-2 snap-x [-webkit-overflow-scrolling:touch] [&>*]:snap-start" style={{ scrollbarWidth: 'thin' }}>
                 {visibleSubscriptionVideos.map((video) => (
                   <CompactVideoStripCard key={video.videoId} video={video} />
                 ))}
+                <Link
+                  to="/subscriptions/recent"
+                  className="flex w-40 flex-shrink-0 flex-col items-center justify-center gap-1 rounded-card border border-dashed border-border/70 bg-bg-2/50 px-3 py-4 text-text-2 transition-colors hover:border-accent/40 hover:bg-bg-2 hover:text-text"
+                >
+                  <span className="text-[20px] leading-none">→</span>
+                  <span className="text-[12px] font-medium">Recent uploads</span>
+                </Link>
+                <Link
+                  to="/subscriptions"
+                  className="flex w-40 flex-shrink-0 flex-col items-center justify-center gap-1 rounded-card border border-dashed border-border/70 bg-bg-2/50 px-3 py-4 text-text-2 transition-colors hover:border-accent/40 hover:bg-bg-2 hover:text-text"
+                >
+                  <span className="text-[20px] leading-none">→</span>
+                  <span className="text-[12px] font-medium">Browse</span>
+                </Link>
               </div>
             ) : null}
           </>
@@ -1705,6 +1574,8 @@ const FEED_SORT_LABELS: Record<FeedSort, string> = {
   title: 'Title',
   duration: 'Duration',
 }
+
+const FEED_SORT_ORDER: FeedSort[] = ['date', 'channel', 'title', 'duration', 'score']
 
 function matchesBlockedValue(value: string | undefined, blockedValues: string[]) {
   if (!value) return false
@@ -1774,8 +1645,7 @@ export default function Feed({ initialMode = 'feed', actualLocation }: FeedProps
   const [videos, setVideos] = useState<FeedItem[]>([])
   const [subscriptionVideos, setSubscriptionVideos] = useState<InvidiousVideo[]>([])
   const [subscriptionLoading, setSubscriptionLoading] = useState(false)
-  const [subscriptionRefreshing, setSubscriptionRefreshing] = useState(false)
-  const [subscriptionError, setSubscriptionError] = useState<string | null>(null)
+const [subscriptionError, setSubscriptionError] = useState<string | null>(null)
   const [filters, setFilters] = useState<FeedFilter[]>([])
   const [seeds, setSeeds] = useState<ExploreSeed[]>([])
   const [localExcludes, setLocalExcludes] = useState<LocalExclude[]>([])
@@ -1790,6 +1660,7 @@ export default function Feed({ initialMode = 'feed', actualLocation }: FeedProps
   const feedRequestRef = useRef(0)
   const panelSelected = useCategoryPanel(s => s.selected)
   const panelFilter = useCategoryPanel(s => s.filterActive)
+  const panelToggleFilter = useCategoryPanel(s => s.toggleFilter)
   const effectiveCategory = (panelFilter && panelSelected) ? panelSelected.path : null
   const [sort, setSort] = useState<FeedSort>('score')
   const [controlsOpen, setControlsOpen] = useState(initialMode === 'explore')
@@ -1825,12 +1696,25 @@ export default function Feed({ initialMode = 'feed', actualLocation }: FeedProps
   }
   const [isRefreshing, setIsRefreshing] = useState(false)
   const lastScrollRef = useRef(Date.now())
+  const lastRefreshTimestampRef = useRef(Date.now())
   const autoRefreshTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const lastFeedNavigationKeyRef = useRef<string | null>(null)
+  const [sortMenuOpen, setSortMenuOpen] = useState(false)
+  const sortMenuRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     setControlsOpen(initialMode === 'explore')
   }, [initialMode])
+
+  useEffect(() => {
+    function handleClickOutside(e: MouseEvent) {
+      if (sortMenuRef.current && !sortMenuRef.current.contains(e.target as Node)) {
+        setSortMenuOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside)
+    return () => document.removeEventListener('mousedown', handleClickOutside)
+  }, [])
 
   useEffect(() => {
     api.getFeedFilters().then(setFilters).catch(() => {})
@@ -1855,6 +1739,7 @@ export default function Feed({ initialMode = 'feed', actualLocation }: FeedProps
       try {
         await api.recomputeFeed()
         await reloadFeed()
+        lastRefreshTimestampRef.current = Date.now()
       } catch { /* silent */ } finally {
         setIsRefreshing(false)
       }
@@ -1863,7 +1748,9 @@ export default function Feed({ initialMode = 'feed', actualLocation }: FeedProps
     autoRefreshTimerRef.current = setInterval(() => { void tryRefresh() }, AUTO_REFRESH_INTERVAL_MS)
 
     function onVisibility() {
-      if (document.visibilityState === 'visible') void tryRefresh()
+      if (document.visibilityState === 'visible' && Date.now() - lastRefreshTimestampRef.current >= AUTO_REFRESH_INTERVAL_MS) {
+        void tryRefresh()
+      }
     }
     document.addEventListener('visibilitychange', onVisibility)
 
@@ -1883,7 +1770,7 @@ export default function Feed({ initialMode = 'feed', actualLocation }: FeedProps
 
     setSubscriptionLoading(true)
     setSubscriptionError(null)
-    api.subscriptionFeed(12, 0)
+    api.subscriptionFeed(14, 0)
       .then((data) => {
         if (cancelled) return
         startTransition(() => {
@@ -1908,7 +1795,7 @@ export default function Feed({ initialMode = 'feed', actualLocation }: FeedProps
 
     function poll() {
       if (document.visibilityState !== 'visible') return
-      api.subscriptionFeed(12, 0)
+      api.subscriptionFeed(14, 0)
         .then((data) => {
           if (!cancelled) {
             startTransition(() => {
@@ -1931,24 +1818,6 @@ export default function Feed({ initialMode = 'feed', actualLocation }: FeedProps
       document.removeEventListener('visibilitychange', onVisibility)
     }
   }, [syncLocation.key, syncLocation.pathname])
-
-  async function refreshSubscriptionSpotlight() {
-    setSubscriptionRefreshing(true)
-    setSubscriptionLoading(true)
-    setSubscriptionError(null)
-    try {
-      await api.refreshSubscriptionStatsBatch(40)
-      const data = await api.subscriptionFeed(12, 0)
-      startTransition(() => {
-        setSubscriptionVideos(data.videos)
-      })
-    } catch (e: unknown) {
-      setSubscriptionError(e instanceof Error ? e.message : 'Refresh failed')
-    } finally {
-      setSubscriptionLoading(false)
-      setSubscriptionRefreshing(false)
-    }
-  }
 
   async function reloadFeed() {
     const requestId = ++feedRequestRef.current
@@ -2099,7 +1968,7 @@ export default function Feed({ initialMode = 'feed', actualLocation }: FeedProps
     .filter((item) => showWatched || !hiddenAsWatchedIds.has(item.video_id))
   const visibleSubscriptionVideos = filterSubscriptionVideos(subscriptionVideos, filters, localExcludes)
   const filteredMixResults = filterExploreResults(mixResults, filters, localExcludes)
-  const filterBadgeCount = filters.length + localExcludes.length + seeds.length
+  const filterBadgeCount = filters.length + localExcludes.length + seeds.length + (effectiveCategory ? 1 : 0)
   function playMix() {
     if (filteredMixResults.length === 0) return
     const queue = filteredMixResults.map((item) => ({
@@ -2119,12 +1988,10 @@ export default function Feed({ initialMode = 'feed', actualLocation }: FeedProps
         <CrawlerInlineStatus className="mb-3" />
 
         <FeedSpotlightSection
-          visibleSubscriptionVideos={visibleSubscriptionVideos}
+          visibleSubscriptionVideos={visibleSubscriptionVideos.slice(0, 8)}
           subscriptionLoading={subscriptionLoading}
-          subscriptionRefreshing={subscriptionRefreshing}
           subscriptionError={subscriptionError}
           subscriptionVideosUnfiltered={subscriptionVideos}
-          onRefreshSubscriptions={refreshSubscriptionSpotlight}
         />
 
         {mixError ? <div className="error-box">{mixError}</div> : null}
@@ -2146,12 +2013,12 @@ export default function Feed({ initialMode = 'feed', actualLocation }: FeedProps
                 <button
                   key={item.video_id}
                   type="button"
-                  className="flex items-center gap-3 rounded-[12px] px-2 py-2 text-left transition-colors hover:bg-bg-2"
+                  className="flex items-center justify-start gap-3 rounded-card px-2 py-2 text-left transition-colors hover:bg-bg-2"
                   onClick={() => navigate(`/watch?v=${item.video_id}`)}
                 >
                   <span className="w-4 shrink-0 text-right text-[10px] text-text-2">{index + 1}</span>
                   {item.thumbnail ? (
-                    <img src={item.thumbnail} alt="" className="h-[42px] w-[74px] shrink-0 rounded object-cover bg-bg-3" />
+                    <img src={item.thumbnail} alt="" className="h-[42px] w-[74px] shrink-0 rounded object-cover bg-bg-3" loading="lazy" />
                   ) : null}
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-[12px]">{item.title}</p>
@@ -2164,61 +2031,93 @@ export default function Feed({ initialMode = 'feed', actualLocation }: FeedProps
           </SectionCard>
         ) : null}
 
-        {loading && <div className="spinner">Loading...</div>}
-        {error && <div className="error-box">{error}</div>}
-
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-[0.98rem] font-semibold tracking-[-0.02em] text-text">
-            Recommendations
-          </h2>
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <h2 className="text-[1.15rem] font-semibold tracking-[-0.02em] text-text">
+              Recommendations
+            </h2>
+            {visibleVideos.length > 0 ? (
+              <span className="rounded-full border border-border/70 bg-bg-3/60 px-2 py-0.5 text-[11px] font-medium text-text-2">
+                {visibleVideos.length}
+              </span>
+            ) : null}
+            {effectiveCategory && (
+              <button
+                type="button"
+                onClick={() => {
+                  panelToggleFilter()
+                  markFeedBatchesDirty()
+                  api.recomputeFeed().catch(() => {})
+                }}
+                title="Clear category filter"
+                className="inline-flex items-center gap-1 rounded-full border border-accent/40 bg-accent/10 px-2 py-0.5 text-[11px] font-medium text-accent transition-colors hover:border-accent/60 hover:bg-accent/15"
+              >
+                <span className="max-w-[140px] truncate">{effectiveCategory}</span>
+                <svg viewBox="0 0 24 24" className="h-[11px] w-[11px] shrink-0" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+              </button>
+            )}
+          </div>
 
-          <div className="flex flex-wrap items-center gap-2 text-[11px] text-text-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             {isRefreshing && (
               <span className="text-[10px] text-text-2 animate-pulse">Refreshing…</span>
             )}
             <button
               type="button"
-              title={showWatched ? 'Hide recently watched' : 'Show recently watched'}
-              className={`h-8 rounded-md border px-2.5 text-[11px] font-medium transition-colors hover:border-accent/35 hover:text-text ${showWatched ? 'border-accent/40 bg-accent/10 text-accent' : 'border-border bg-bg-3/70 text-text-2'}`}
-              onClick={() => setShowWatched((v) => !v)}
+              title="Filters"
+              aria-label={filterBadgeCount > 0 ? `Filters (${filterBadgeCount} active)` : 'Filters'}
+              className={`relative h-8 w-8 p-0 rounded-full border flex items-center justify-center transition-colors hover:border-accent/35 hover:text-text ${controlsOpen ? 'border-accent/40 bg-accent/10 text-accent' : 'border-border bg-bg-3/70 text-text-2'}`}
+              onClick={() => setControlsOpen((value) => !value)}
             >
-              {showWatched ? 'Showing watched' : 'Hide watched'}
-            </button>
-            <label className="flex items-center gap-2">
-              <span>Sort</span>
-              <div className="relative">
-                <select
-                  value={sort}
-                  onChange={(event) => setSort(event.target.value as FeedSort)}
-                  className="h-8 appearance-none rounded-md border border-border bg-bg-3/70 px-2.5 pr-7 text-[11px] font-medium text-text-2 transition-colors duration-200 hover:border-accent/35 hover:text-text focus:border-accent/35 focus:outline-none focus:ring-0"
-                  aria-label="Order feed by"
-                >
-                  {(Object.keys(FEED_SORT_LABELS) as FeedSort[]).map((value) => (
-                    <option key={value} value={value}>
-                      {FEED_SORT_LABELS[value]}
-                    </option>
-                  ))}
-                </select>
-                <span className="pointer-events-none absolute inset-y-0 right-2 flex items-center text-[10px] text-text-2">
-                  ▾
+              <FunnelIcon />
+              {filterBadgeCount > 0 && (
+                <span className="pointer-events-none absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-accent px-1 text-[9px] font-semibold leading-none text-on-accent">
+                  {filterBadgeCount}
                 </span>
-              </div>
-            </label>
+              )}
+            </button>
 
             <button
               type="button"
-              className="h-8 rounded-md border border-border bg-bg-3/70 px-2.5 text-[11px] font-medium text-text-2 transition-colors hover:border-accent/35 hover:text-text"
-              onClick={() => setControlsOpen((value) => !value)}
+              title={showWatched ? 'Hide recently watched' : 'Show recently watched'}
+              aria-label={showWatched ? 'Hide recently watched' : 'Show recently watched'}
+              className={`h-8 rounded-full border flex items-center gap-1.5 px-2.5 text-[11px] font-medium transition-colors hover:border-accent/35 hover:text-text ${showWatched ? 'border-accent/40 bg-accent/10 text-accent' : 'border-border bg-bg-3/70 text-text-2'}`}
+              onClick={() => setShowWatched((v) => !v)}
             >
-              Filters
-              {filterBadgeCount > 0 ? ` ${filterBadgeCount}` : ''}
-              {controlsOpen ? ' ▲' : ' ▼'}
+              {showWatched ? <EyeIcon /> : <EyeOffIcon />}
+              <span>{showWatched ? 'Showing watched' : 'Hiding watched'}</span>
             </button>
+
+            <div ref={sortMenuRef} className="relative">
+              <button
+                type="button"
+                aria-label="Sort feed"
+                className="h-8 p-0 rounded-full border border-border bg-bg-3/70 px-3 text-[12px] font-medium text-text-2 transition-colors hover:border-accent/35 hover:text-text flex items-center gap-1.5"
+                onClick={() => setSortMenuOpen((v) => !v)}
+              >
+                <span>{FEED_SORT_LABELS[sort]}</span>
+                <ChevronDownIcon />
+              </button>
+              {sortMenuOpen && (
+                <div className="absolute right-0 top-[calc(100%+4px)] z-[220] min-w-[120px] overflow-hidden rounded-panel border border-border bg-bg-2 shadow-lg">
+                  {FEED_SORT_ORDER.map((value) => (
+                    <button
+                      key={value}
+                      type="button"
+                      onClick={() => { setSort(value); setSortMenuOpen(false) }}
+                      className={`w-full justify-start !rounded-none border-0 bg-transparent px-3 py-2 text-left text-[12px] transition-colors hover:bg-bg-3 ${sort === value ? 'text-accent' : 'text-text-2'}`}
+                    >
+                      {FEED_SORT_LABELS[value]}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
         {controlsOpen ? (
-          <div className="relative z-[180] mb-4 border border-border/70 bg-bg-2/35 px-3 py-2.5">
+          <div className="relative z-[180] mb-4 rounded-panel border border-border/70 bg-bg-2/35 px-3 py-2.5">
             <FiltersPanel
               videos={videos}
               filters={filters}
@@ -2238,6 +2137,28 @@ export default function Feed({ initialMode = 'feed', actualLocation }: FeedProps
             />
           </div>
         ) : null}
+
+        {loading && (
+          <div className="mt-6 flex flex-col items-center justify-center gap-3 rounded-panel border border-dashed border-border/60 bg-bg-2 py-16 text-text-2">
+            <svg className="h-7 w-7 animate-spin text-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+              <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83" strokeOpacity="0.3"/>
+              <path d="M12 2v4" strokeOpacity="1"/>
+            </svg>
+            <span className="text-[12px]">Loading recommendations…</span>
+          </div>
+        )}
+        {error && (
+          <div className="mt-6 rounded-panel border border-red-500/25 bg-red-500/10 px-4 py-5 text-[13px] text-red-300">
+            <p className="font-medium">{error}</p>
+            <button
+              type="button"
+              className="mt-3 rounded-full border border-red-500/30 bg-transparent px-3 py-1.5 text-[12px] text-red-300 transition-colors hover:border-red-500/50 hover:text-red-200"
+              onClick={() => void reloadFeed()}
+            >
+              Retry
+            </button>
+          </div>
+        )}
 
         {!loading && !error && visibleVideos.length === 0 && (
           <EmptyState

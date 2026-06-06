@@ -92,7 +92,7 @@ export default function AddToPlaylist({ video, onClose }: AddToPlaylistProps) {
         <div className="px-4 py-3 overflow-y-auto">
           {err && <p className="text-red-400 text-[12px] px-4 pt-2">{err}</p>}
           {loading ? (
-            <p>Loading...</p>
+            <div className="spinner-sm">Loading…</div>
           ) : (
             <>
               {playlists.length === 0 && !showCreate && (
@@ -120,7 +120,7 @@ export default function AddToPlaylist({ video, onClose }: AddToPlaylistProps) {
                   return (
                   <button
                     key={pl.id}
-                    className={`flex items-center gap-2 px-2.5 py-2 rounded-app bg-bg-3 text-left w-full text-[13px] hover:bg-border disabled:opacity-60 ${disabled ? 'opacity-60' : ''}`}
+                    className={`flex items-center justify-start gap-2 px-2.5 py-2 rounded-panel bg-bg-3 text-left w-full text-[13px] hover:bg-border disabled:opacity-60 ${disabled ? 'opacity-60' : ''}`}
                     onClick={() => addTo(pl.id)}
                     disabled={disabled}
                   >

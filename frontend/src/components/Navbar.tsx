@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useQueueStore } from '../stores/queue'
-import { useSearchModeStore } from '../stores/searchMode'
-import { usePlayerStore } from '../stores/player'
 import { useCategoryPanel } from '../stores/categoryPanel'
-import { useMusicPanel } from '../stores/musicPanel'
 import { getLibraryReturnTarget, isLibraryPathname, rememberLibraryReturnTarget } from '../lib/libraryNavigation'
+import FetchStatusPanel from './FetchStatusPanel'
 
 interface NavbarProps {
   onToggleQueue: () => void
+  /** True while the full-screen watch overlay is open — shows the contextual contract control. */
+  watchOverlayActive?: boolean
+  /** Contract the watch overlay back to the mini player (keeps playing). */
+  onContractWatch?: () => void
 }
 
 type ResolvedInput =
@@ -24,7 +26,6 @@ const YT_HOSTS = new Set([
   'youtu.be',
 ])
 
-type SearchMode = 'video' | 'music'
 
 function parseUrlInput(input: string): URL | null {
   const trimmed = input.trim()
@@ -99,7 +100,9 @@ function resolveSearchTarget(input: string): ResolvedInput | null {
     return { kind: 'playlist', playlistId: trimmed }
   }
 
-  if (/^[A-Za-z0-9_-]{11}$/.test(trimmed)) {
+  // YouTube IDs are base64url (11 chars) but always contain a mix — at least one digit,
+  // uppercase letter, or _ / -. Pure lowercase words like "maragranger" are search queries.
+  if (/^[A-Za-z0-9_-]{11}$/.test(trimmed) && /[A-Z0-9_-]/.test(trimmed)) {
     return { kind: 'video', videoId: trimmed }
   }
 
@@ -110,20 +113,13 @@ function navIconClass(isActive: boolean) {
   return isActive ? 'nav-chip nav-chip-active h-9 w-9 justify-center px-0 py-0' : 'nav-chip h-9 w-9 justify-center px-0 py-0'
 }
 
-export default function Navbar({ onToggleQueue }: NavbarProps) {
+export default function Navbar({ onToggleQueue, watchOverlayActive, onContractWatch }: NavbarProps) {
   const location = useLocation()
   const navigate = useNavigate()
   const queueLength = useQueueStore((s) => s.queue.length)
   const categorySidebarOpen = useCategoryPanel((s) => s.sidebarOpen)
   const toggleCategorySidebar = useCategoryPanel((s) => s.toggleSidebar)
-  const setCategorySidebarOpen = useCategoryPanel((s) => s.setSidebarOpen)
-  const musicSidebarOpen = useMusicPanel((s) => s.sidebarOpen)
-  const toggleMusicSidebar = useMusicPanel((s) => s.toggleSidebar)
-  const setMusicSidebarOpen = useMusicPanel((s) => s.setSidebarOpen)
   const [searchQuery, setSearchQuery] = useState('')
-  const searchMode = useSearchModeStore((s) => s.mode) as SearchMode
-  const setSearchMode = useSearchModeStore((s) => s.setSearchMode)
-  const setPreferMusicChrome = usePlayerStore((s) => s.setPreferMusicChrome)
   const [searchPending, setSearchPending] = useState(false)
   const pendingSearchTimeoutRef = useRef<number | null>(null)
   const routeQuery = new URLSearchParams(location.search).get('q') || ''
@@ -137,20 +133,7 @@ export default function Navbar({ onToggleQueue }: NavbarProps) {
   }
 
   useEffect(() => {
-    const pathname = location.pathname
-    if (pathname === '/music') {
-      setSearchMode('music')
-      setPreferMusicChrome(true)
-      return
-    }
-    if (pathname === '/' || pathname === '/feed' || pathname === '/home' || pathname === '/search') {
-      setSearchMode('video')
-      setPreferMusicChrome(false)
-    }
-  }, [location.pathname, setSearchMode, setPreferMusicChrome])
-
-  useEffect(() => {
-    if (location.pathname === '/search' || location.pathname === '/music') {
+    if (location.pathname === '/search') {
       setSearchQuery(routeQuery)
       return
     }
@@ -177,93 +160,15 @@ export default function Navbar({ onToggleQueue }: NavbarProps) {
     }
   }, [])
 
-  function scheduleSearchNavigation(nextQuery: string, nextMode: SearchMode) {
-    clearPendingSearchNavigation()
-
-    const trimmed = nextQuery.trim()
-    const resolved = resolveSearchTarget(trimmed)
-    const baseTarget = nextMode === 'music' ? '/music' : '/feed'
-    const searchTargetPath = nextMode === 'music' ? '/music' : '/search'
-    const nextRouteQuery = new URLSearchParams(location.search).get('q') || ''
-
-    if (!trimmed || (resolved?.kind === 'search' && trimmed.length < 3)) {
-      if (!nextRouteQuery) {
-        setSearchPending(false)
-        return
-      }
-
-      setSearchPending(true)
-      pendingSearchTimeoutRef.current = window.setTimeout(() => {
-        pendingSearchTimeoutRef.current = null
-        navigate(baseTarget, { replace: true })
-      }, 500)
-      return
-    }
-
-    if (!resolved || resolved.kind !== 'search') {
-      setSearchPending(false)
-      return
-    }
-
-    if (location.pathname === searchTargetPath && nextRouteQuery === trimmed) {
-      setSearchPending(false)
-      return
-    }
-
-    setSearchPending(true)
-    pendingSearchTimeoutRef.current = window.setTimeout(() => {
-      pendingSearchTimeoutRef.current = null
-      navigate(`${searchTargetPath}?q=${encodeURIComponent(trimmed)}`, { replace: true })
-    }, 500)
-  }
-
-  function setMode(nextMode: SearchMode) {
-    clearPendingSearchNavigation()
-    setSearchMode(nextMode)
-    setPreferMusicChrome(nextMode === 'music')
-    if (nextMode === 'music') {
-      setCategorySidebarOpen(false)
-    } else {
-      setMusicSidebarOpen(false)
-    }
-
-    const typedQuery = searchQuery.trim()
-    const resolvedTyped = resolveSearchTarget(typedQuery)
-    const query = routeQuery || (resolvedTyped?.kind === 'search' && typedQuery.length >= 3 ? typedQuery : '')
-    const pathname = location.pathname
-
-    if (nextMode === 'music') {
-      if (query) {
-        navigate(`/music?q=${encodeURIComponent(query)}`)
-        return
-      }
-      if (pathname === '/' || pathname === '/feed' || pathname === '/home' || pathname === '/search') {
-        navigate('/music')
-        return
-      }
-      return
-    }
-
-    if (pathname === '/music') {
-      if (query) {
-        navigate(`/search?q=${encodeURIComponent(query)}`)
-      } else {
-        navigate('/feed')
-      }
-    }
-  }
-
   function handleClearSearch() {
     clearPendingSearchNavigation()
     setSearchPending(false)
     setSearchQuery('')
-    navigate(searchMode === 'music' ? '/music' : '/feed', { replace: true })
+    navigate('/feed', { replace: true })
   }
 
   function handleSearchInputChange(e: ChangeEvent<HTMLInputElement>) {
-    const nextQuery = e.target.value
-    setSearchQuery(nextQuery)
-    scheduleSearchNavigation(nextQuery, searchMode)
+    setSearchQuery(e.target.value)
   }
 
   function handleSearch(e: FormEvent) {
@@ -280,17 +185,11 @@ export default function Navbar({ onToggleQueue }: NavbarProps) {
       navigate(`/playlist/${encodeURIComponent(resolved.playlistId)}`)
     } else {
       if (resolved.query.trim().length < 3) {
-        if (!resolved.query.trim()) {
-          handleClearSearch()
-        }
+        if (!resolved.query.trim()) handleClearSearch()
         return
       }
       setSearchPending(true)
-      navigate(
-        searchMode === 'music'
-          ? `/music?q=${encodeURIComponent(resolved.query)}`
-          : `/search?q=${encodeURIComponent(resolved.query)}`
-      )
+      navigate(`/search?q=${encodeURIComponent(resolved.query)}`)
     }
   }
 
@@ -301,49 +200,38 @@ export default function Navbar({ onToggleQueue }: NavbarProps) {
       return
     }
     rememberLibraryReturnTarget(`${location.pathname}${location.search}${location.hash}`)
-    navigate(searchMode === 'music' ? '/music/library' : '/library')
-  }
-
-  function handleSidebarToggle() {
-    if (searchMode === 'music') {
-      toggleMusicSidebar()
-      return
-    }
-    toggleCategorySidebar()
+    navigate('/library')
   }
 
   function handleHomeNavigation() {
     clearPendingSearchNavigation()
     setSearchPending(false)
-    navigate(searchMode === 'music' ? '/music' : '/feed')
+    navigate('/feed')
   }
 
   return (
-    <nav className="sticky top-0 z-[120] border-b border-border/70 bg-[rgba(6,10,18,0.94)] backdrop-blur-xl">
-      <div className="mx-auto flex max-w-[1680px] items-center gap-1 px-3 py-2 sm:px-4 lg:px-5">
+    <nav className="sticky top-0 z-[500] border-b border-border/70 bg-bg/95 shadow-[0_6px_20px_-12px_rgba(0,0,0,0.7)] backdrop-blur-xl">
+      <div className="mx-auto flex w-full items-center gap-1 px-3 py-2 sm:px-4 lg:px-5">
+        {/* #1: minimize lives over the video (Player top-chrome), not in the navbar */}
         <button
           type="button"
-          className={(searchMode === 'music' ? musicSidebarOpen : categorySidebarOpen) ? 'nav-chip nav-chip-active h-9 w-9 justify-center px-0 py-0' : navIconClass(false)}
-          onClick={handleSidebarToggle}
-          aria-label={searchMode === 'music'
-            ? (musicSidebarOpen ? 'Close music library' : 'Open music library')
-            : (categorySidebarOpen ? 'Close categories' : 'Open categories')}
-          aria-pressed={searchMode === 'music' ? musicSidebarOpen : categorySidebarOpen}
-          title={searchMode === 'music'
-            ? (musicSidebarOpen ? 'Close music library' : 'Music library')
-            : (categorySidebarOpen ? 'Close categories' : 'Categories and tags')}
+          className={categorySidebarOpen ? 'nav-chip nav-chip-active h-9 w-9 justify-center px-0 py-0' : navIconClass(false)}
+          onClick={toggleCategorySidebar}
+          aria-label={categorySidebarOpen ? 'Close categories' : 'Open categories'}
+          aria-pressed={categorySidebarOpen}
+          title={categorySidebarOpen ? 'Close categories' : 'Categories and tags'}
         >
-          <svg viewBox="0 0 24 24" className="h-[20px] w-[20px]" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M4 8a2 2 0 0 1 2-2h4l2 2h10a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8z" />
+          <svg viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M3 7a2 2 0 0 1 2-2h3.17a2 2 0 0 1 1.41.59l1 1A2 2 0 0 0 12 7.17H19a2 2 0 0 1 2 2V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />
           </svg>
         </button>
 
         <button
           type="button"
-          className="inline-flex h-9 w-9 items-center justify-center border-none bg-transparent p-0 text-red-500 shadow-none outline-none transition-colors duration-200 hover:text-red-400 focus:outline-none focus:ring-0"
+          className="inline-flex h-9 w-9 items-center justify-center border-none bg-transparent p-0 text-accent shadow-none outline-none transition-colors duration-200 hover:text-accent-hover focus:outline-none focus:ring-0"
           onClick={handleHomeNavigation}
-          aria-label={searchMode === 'music' ? 'Go to music home' : 'Go to video feed'}
-          title={searchMode === 'music' ? 'Music home' : 'Video feed'}
+          aria-label="Go to video feed"
+          title="Video feed"
         >
           <svg viewBox="0 0 24 24" className="h-6 w-6" fill="currentColor" aria-hidden="true">
             <path d="M8 6l10 6-10 6V6z" />
@@ -351,24 +239,12 @@ export default function Navbar({ onToggleQueue }: NavbarProps) {
         </button>
 
         <form className="min-w-0 flex-1" onSubmit={handleSearch}>
-          <div className="group flex h-10 w-full items-center gap-2 rounded-[16px] border border-border/80 bg-bg-2 px-3 transition-colors duration-200 focus-within:border-accent/45">
+          <div className="group flex h-10 w-full items-center gap-2 rounded-panel border border-border/80 bg-bg-2 px-3 transition-colors duration-200 focus-within:border-accent/45">
             {searchPending ? (
               <span className="h-3.5 w-3.5 rounded-full border-2 border-text-2/20 border-t-accent animate-spin" />
-            ) : searchMode === 'music' ? (
-              <span className="text-base leading-none text-text-2 transition-colors duration-200 group-focus-within:text-accent" aria-hidden="true">
-                ♪
-              </span>
             ) : (
               <span className="inline-flex shrink-0 text-text-2 transition-colors duration-200 group-focus-within:text-accent" aria-hidden="true">
-                <svg
-                  viewBox="0 0 24 24"
-                  className="h-[17px] w-[17px]"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
+                <svg viewBox="0 0 24 24" className="h-[17px] w-[17px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                   <circle cx="11" cy="11" r="8" />
                   <path d="m21 21-4.3-4.3" />
                 </svg>
@@ -377,34 +253,27 @@ export default function Navbar({ onToggleQueue }: NavbarProps) {
             <input
               value={searchQuery}
               onChange={handleSearchInputChange}
-              placeholder={searchMode === 'music' ? 'Search music or paste a playlist' : 'Search videos or paste a YouTube URL'}
+              placeholder="Search videos or paste a YouTube URL"
               type="search"
               className="min-w-0 flex-1 border-none bg-transparent px-0 py-0 text-[14px] shadow-none focus:ring-0"
-              aria-label={searchMode === 'music' ? 'Search music' : 'Search videos'}
+              aria-label="Search videos"
             />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={handleClearSearch}
+                className="shrink-0 border-none bg-transparent p-0 text-text-2 shadow-none outline-none hover:text-text focus:outline-none focus:ring-0"
+                aria-label="Clear search"
+              >
+                <svg viewBox="0 0 24 24" className="h-[15px] w-[15px]" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M18 6 6 18M6 6l12 12" />
+                </svg>
+              </button>
+            )}
           </div>
         </form>
 
-        <button
-          type="button"
-          className={searchMode === 'music' ? 'nav-chip nav-chip-active h-9 w-9 justify-center px-0 py-0' : 'nav-chip h-9 w-9 justify-center px-0 py-0'}
-          onClick={() => setMode(searchMode === 'video' ? 'music' : 'video')}
-          aria-label={`Switch to ${searchMode === 'music' ? 'video' : 'music'} search`}
-          title={searchMode === 'music' ? 'Music mode — switch to video' : 'Video mode — switch to music'}
-        >
-          {searchMode === 'music' ? (
-            <svg viewBox="0 0 24 24" className="h-[17px] w-[17px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M9 18V5l12-2v13" />
-              <circle cx="6" cy="18" r="3" />
-              <circle cx="18" cy="16" r="3" />
-            </svg>
-          ) : (
-            <svg viewBox="0 0 24 24" className="h-[17px] w-[17px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <rect x="2" y="7" width="15" height="12" rx="2" />
-              <path d="M17 11l5-3v8l-5-3z" />
-            </svg>
-          )}
-        </button>
+        <FetchStatusPanel />
 
         <button
           type="button"
@@ -413,10 +282,11 @@ export default function Navbar({ onToggleQueue }: NavbarProps) {
           aria-label={isLibraryRoute ? 'Close library' : 'Open library'}
           title={isLibraryRoute ? 'Close library' : 'Open library'}
         >
-          <svg viewBox="0 0 24 24" className="h-[17px] w-[17px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M4.5 5.5a2 2 0 0 1 2-2H10v16H6.5a2 2 0 0 0-2 2z" />
-            <path d="M19.5 5.5a2 2 0 0 0-2-2H14v16h3.5a2 2 0 0 1 2 2z" />
-            <path d="M10 4h4" />
+          <svg viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="7" height="7" rx="1.5" />
+            <rect x="14" y="3" width="7" height="7" rx="1.5" />
+            <rect x="3" y="14" width="7" height="7" rx="1.5" />
+            <rect x="14" y="14" width="7" height="7" rx="1.5" />
           </svg>
         </button>
 
@@ -429,7 +299,7 @@ export default function Navbar({ onToggleQueue }: NavbarProps) {
             aria-label={`Queue with ${queueLength} items`}
           >
             <span className="text-[15px] leading-none">≣</span>
-            <span className="absolute -right-1 -top-1 min-w-[18px] rounded-full bg-accent px-1 py-[1px] text-center text-[10px] font-semibold leading-none text-white">
+            <span className="absolute -right-1 -top-1 min-w-[18px] rounded-full bg-accent px-1 py-[1px] text-center text-[10px] font-semibold leading-none text-on-accent">
               {queueLength}
             </span>
           </button>

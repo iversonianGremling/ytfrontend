@@ -42,7 +42,7 @@ export function pickPreviewSb(boards: Storyboard[]): Storyboard | null {
   const legacy = boards.find((board) => board.height >= 45 && board.height <= 90)
   const withFrames = sorted.filter((b) => (b.count ?? 0) >= 12)
   const pool = withFrames.length ? withFrames : sorted
-  // If the densest tier is extreme, prefer the next one (often matches YT “M1” vs “M0”).
+  // If the densest tier is extreme, prefer the next one (often matches YT "M1" vs "M0").
   if (pool.length >= 2 && (pool[0].count ?? 0) >= 200) return pool[1]
   if (pool.length >= 1) return pool[0]
   return legacy ?? boards[0]
@@ -80,26 +80,52 @@ export function timeToFrameIndex(sb: Storyboard, timeSec: number, durationSec: n
 
 const sbCache = new Map<string, Storyboard | null>()
 
-export async function fetchStoryboard(videoId: string): Promise<Storyboard | null> {
+function is404(err: unknown): boolean {
+  if (err instanceof Error) return /API error 404/.test(err.message)
+  return false
+}
+
+/**
+ * Fetch the storyboard for a video, retrying on 404 (generation in progress)
+ * up to ~90 seconds with exponential back-off.  Pass an AbortSignal to cancel
+ * when the component unmounts or the video changes.
+ */
+export async function fetchStoryboard(videoId: string, signal?: AbortSignal): Promise<Storyboard | null> {
   if (sbCache.has(videoId)) return sbCache.get(videoId) ?? null
-  try {
-    const data = await api.storyboards(videoId)
-    const boards = boardsFromPayload(data)
-    const sb = pickPreviewSb(boards)
-    sbCache.set(videoId, sb)
-    if (sb) {
-      try {
-        const { url } = sbFrame(sb, 0)
-        const img = new Image()
-        img.decoding = 'async'
-        img.src = url
-      } catch {
-        /* ignore preload failures */
+  if (signal?.aborted) return null
+
+  const RETRY_MS = [3000, 5000, 8000, 10000, 12000, 15000, 15000, 15000]
+  let attempt = 0
+
+  while (true) {
+    if (signal?.aborted) return null
+    try {
+      const data = await api.storyboards(videoId)
+      const boards = boardsFromPayload(data)
+      const sb = pickPreviewSb(boards)
+      sbCache.set(videoId, sb)
+      if (sb) {
+        try {
+          const { url } = sbFrame(sb, 0)
+          const img = new Image()
+          img.decoding = 'async'
+          img.src = url
+        } catch {
+          /* ignore preload failures */
+        }
       }
+      return sb
+    } catch (err) {
+      if (!is404(err) || attempt >= RETRY_MS.length) {
+        // Permanent failure — cache null so we don't hammer the server
+        if (!signal?.aborted) sbCache.set(videoId, null)
+        return null
+      }
+      const delay = RETRY_MS[attempt++]
+      await new Promise<void>((resolve, reject) => {
+        const t = setTimeout(resolve, delay)
+        signal?.addEventListener('abort', () => { clearTimeout(t); reject(new DOMException('aborted')) }, { once: true })
+      }).catch(() => null)
     }
-    return sb
-  } catch {
-    sbCache.set(videoId, null)
-    return null
   }
 }

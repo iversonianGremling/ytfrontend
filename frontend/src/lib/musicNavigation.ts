@@ -43,6 +43,17 @@ export function formatMusicDuration(seconds?: number | null) {
   return `${minutes}:${String(secs).padStart(2, '0')}`
 }
 
+/** Prefer API total runtime; fall back to the primary full-album video length when that is the main target. */
+export function effectiveAlbumRuntimeSeconds(
+  group: Pick<MusicAlbumGroup, 'total_duration_seconds' | 'primary_video_duration'>,
+): number | undefined {
+  const t = group.total_duration_seconds
+  if (t != null && t > 0) return t
+  const v = group.primary_video_duration
+  if (v != null && v > 0) return v
+  return undefined
+}
+
 export function musicArtistPath(artistName: string) {
   return `/music/artist/${encodeURIComponent(artistName)}`
 }

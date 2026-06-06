@@ -204,7 +204,7 @@ export default function MusicTagAssignModal({
 
   const card = (
     <div
-      className="flex max-h-[min(88vh,40rem)] w-[min(26rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-[22px] border border-border bg-[rgba(10,14,24,0.98)] shadow-[0_28px_80px_rgba(0,0,0,0.55)]"
+      className="flex max-h-[min(88vh,40rem)] w-[min(26rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-sheet border border-border bg-[rgba(10,14,24,0.98)] shadow-[0_28px_80px_rgba(0,0,0,0.55)]"
       onClick={(e) => e.stopPropagation()}
     >
         <div className="border-b border-border/80 px-4 py-3">
@@ -243,7 +243,7 @@ export default function MusicTagAssignModal({
                     key={value}
                     type="button"
                     disabled={ratingBusy[ratingTarget]}
-                    className={`h-7 min-w-7 rounded-[9px] border px-1 text-[11px] font-semibold ${
+                    className={`h-7 min-w-7 rounded-control border px-1 text-[11px] font-semibold ${
                       active
                         ? 'border-accent/45 bg-accent/12 text-accent'
                         : 'border-border bg-bg-3/80 text-text-2 hover:border-accent/35 hover:text-text'
@@ -264,7 +264,7 @@ export default function MusicTagAssignModal({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Find a tag"
-            className="w-full rounded-[12px] border border-border bg-bg-3/80 px-3 py-2 text-[13px] text-text outline-none ring-0 placeholder:text-text-2 focus:border-accent/40"
+            className="w-full rounded-card border border-border bg-bg-3/80 px-3 py-2 text-[13px] text-text outline-none ring-0 placeholder:text-text-2 focus:border-accent/40"
             autoFocus
           />
         </div>
@@ -281,7 +281,7 @@ export default function MusicTagAssignModal({
                   type="button"
                   disabled={busyId != null || !videoId}
                   onClick={() => void handlePick(opt.id)}
-                  className="flex w-full items-start gap-2 rounded-[12px] px-2.5 py-2.5 text-left text-[12px] text-text transition-colors hover:bg-bg-3/90 disabled:opacity-50"
+                  className="flex w-full items-start gap-2 rounded-card px-2.5 py-2.5 text-left text-[12px] text-text transition-colors hover:bg-bg-3/90 disabled:opacity-50"
                 >
                   <span
                     className="mt-0.5 inline-block w-2 shrink-0 rounded-full bg-accent/55"

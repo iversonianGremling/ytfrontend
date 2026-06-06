@@ -17,6 +17,7 @@ backend/.venv/
 # Node
 frontend/node_modules/
 frontend/dist/
+frontend/dist-music/
 frontend/tsconfig.tsbuildinfo
 
 # Databases & data
@@ -38,6 +39,8 @@ backups/
 *.backup
 dist.bak*
 frontend/dist.bak*
+.ui-pass-bak-*/
+frontend/.ui-pass-bak-*/
 
 # Test artifacts
 test.html

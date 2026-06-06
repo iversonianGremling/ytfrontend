@@ -20,6 +20,9 @@ _Figure 3 — Music view_
 - **Video playback** — yt-dlp stream extraction with ffmpeg mux fallback; quality selection
 - **Music mode** — vinyl/cover-art shell for pure-audio tracks; Bandcamp integration
 - **Personalized feed** — Personalized PageRank (PPR) over the recommendation graph, seeded by your ratings
+- **Semantic recommendations** — content-based filtering with local text embeddings (ollama); a Rocchio "taste vector" (liked − disliked) blended alongside PPR / cosine / serendipity, each tunable on the pipeline canvas
+- **Topic suppression** — one tap on the dislike button to filter out any of a video's tags (e.g. a game or genre) so that topic stops appearing in your video feed *and* music recommendations
+- **Live recompute sync** — editing weights/filters auto-clears and re-warms the feed/music caches so the UI reflects pipeline changes without a manual reload
 - **Subscriptions** — RSS-based subscription feed with per-channel crawling
 - **Watch history & liked videos** — local SQLite; import from Google Takeout
 - **Playlists & queue** — persistent queue, named playlists, "Watch Later" / "Listen Later"

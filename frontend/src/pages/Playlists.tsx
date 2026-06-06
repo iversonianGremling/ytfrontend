@@ -1,9 +1,8 @@
 import { useDeferredValue, useEffect, useState, useMemo, type FormEvent } from 'react'
 import { useNavigate, useSearchParams, useLocation, Link } from 'react-router-dom'
 import { api } from '../lib/api'
-import VideoCard from '../components/VideoCard'
 import { useQueueStore } from '../stores/queue'
-import type { Playlist, PlaylistDetail, PlaylistVideo, InvidiousVideo, QueueItem, MusicJob } from '../types'
+import type { Playlist, PlaylistDetail, PlaylistVideo, QueueItem, MusicJob } from '../types'
 import { useCategoryPanel } from '../stores/categoryPanel'
 import { useSearchModeStore } from '../stores/searchMode'
 import { catApi } from '../lib/api'
@@ -11,6 +10,15 @@ import { filterVideoModePlaylists, isMusicLabeledName } from '../lib/modeContent
 import { EmptyState, PageHero, SectionCard, SectionTitle, SegmentedBar } from '../components/PageChrome'
 
 type PlaylistSort = 'position' | 'title' | 'channel' | 'duration' | 'added'
+
+function fmtDuration(secs: number | undefined | null): string {
+  if (!secs) return ''
+  const h = Math.floor(secs / 3600)
+  const m = Math.floor((secs % 3600) / 60)
+  const s = Math.floor(secs % 60)
+  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+  return `${m}:${String(s).padStart(2, '0')}`
+}
 
 type CategoryResult = {
   ok?: boolean
@@ -318,9 +326,12 @@ export default function Playlists({ embedded = false }: PlaylistsProps) {
   }, [playlists, deferredPlaylistFilter])
 
   const playlistSearchField = (
-    <div className="group flex h-11 w-full min-w-0 items-center gap-2 rounded-[18px] border border-border/80 bg-bg-2 px-3 transition-colors duration-200 focus-within:border-accent/45">
-      <span className="text-base leading-none text-text-2 transition-colors duration-200 group-focus-within:text-accent">
-        ⌕
+    <div className="group flex h-10 w-full min-w-0 items-center gap-2 rounded-panel border border-border/80 bg-bg-2 px-3 transition-colors duration-200 focus-within:border-accent/45">
+      <span className="inline-flex shrink-0 text-text-2 transition-colors duration-200 group-focus-within:text-accent" aria-hidden="true">
+        <svg viewBox="0 0 24 24" className="h-[17px] w-[17px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <circle cx="11" cy="11" r="8" />
+          <path d="m21 21-4.3-4.3" />
+        </svg>
       </span>
       <input
         value={playlistFilter}
@@ -333,12 +344,13 @@ export default function Playlists({ embedded = false }: PlaylistsProps) {
       {playlistFilter ? (
         <button
           type="button"
-          className="h-7 w-7 rounded-full border border-transparent bg-transparent px-0 py-0 text-base leading-none text-text-2 hover:border-border hover:text-text"
+          className="shrink-0 border-none bg-transparent p-0 text-text-2 shadow-none outline-none hover:text-text focus:outline-none focus:ring-0"
           onClick={() => setPlaylistFilter('')}
           aria-label="Clear playlist filter"
-          title="Clear playlist filter"
         >
-          ×
+          <svg viewBox="0 0 24 24" className="h-[15px] w-[15px]" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M18 6 6 18M6 6l12 12" />
+          </svg>
         </button>
       ) : null}
     </div>
@@ -435,29 +447,43 @@ export default function Playlists({ embedded = false }: PlaylistsProps) {
         )}
 
         {(active.videos?.length ?? 0) > 0 && (
-          <div className={`flex flex-col gap-2 ${embedded ? 'mt-4' : 'mt-6'}`}>
+          <div className={`flex flex-col gap-1.5 ${embedded ? 'mt-4' : 'mt-6'}`}>
             {sortedVideos.map((v, i) => (
-              <div key={v.video_id} className="flex items-center gap-3 rounded-[24px] border border-border/70 bg-bg-2/72 px-3 py-3 hover:border-accent/25">
-                <span className="min-w-[24px] text-right text-[13px] text-text-2">{i + 1}</span>
-                <Link to={`/watch?v=${v.video_id}`} className="flex-shrink-0">
+              <div key={v.video_id} className="group flex items-center gap-3 rounded-sheet border border-border/60 bg-bg-2/60 px-3 py-2.5 transition-all duration-150 hover:border-accent/25 hover:bg-bg-2/90">
+                {/* Position number */}
+                <span className="min-w-[22px] text-right text-[12px] font-mono text-text-2/60 tabular-nums select-none">{i + 1}</span>
+                {/* Thumbnail */}
+                <Link to={`/watch?v=${v.video_id}`} className="relative flex-shrink-0 overflow-hidden rounded-card">
                   {v.thumbnail ? (
-                    <img src={v.thumbnail} alt="" className="block h-[72px] w-[128px] rounded-[16px] object-cover" />
+                    <img src={v.thumbnail} alt="" className="block h-[63px] w-[112px] object-cover transition-transform duration-200 group-hover:scale-[1.03]" loading="lazy" />
                   ) : (
-                    <div className="flex h-[72px] w-[128px] items-center justify-center rounded-[16px] bg-bg-3 text-xl text-text-2">
+                    <div className="flex h-[63px] w-[112px] items-center justify-center bg-bg-3 text-text-2/50 text-lg">
                       &#9654;
                     </div>
                   )}
+                  {/* Play overlay on hover */}
+                  <div className="absolute inset-0 flex items-center justify-center bg-black/0 transition-all duration-150 group-hover:bg-black/40 rounded-card">
+                    <span className="opacity-0 group-hover:opacity-100 transition-opacity duration-150 text-white text-base drop-shadow-md">▶</span>
+                  </div>
+                  {/* Duration badge */}
+                  {v.duration ? (
+                    <span className="absolute bottom-1 right-1 bg-black/75 text-white text-[10px] px-1.5 py-px rounded-control font-medium leading-none">
+                      {fmtDuration(v.duration)}
+                    </span>
+                  ) : null}
                 </Link>
+                {/* Meta */}
                 <div className="flex-1 min-w-0 flex flex-col gap-0.5">
-                  <Link to={`/watch?v=${v.video_id}`} className="text-[13px] font-medium truncate hover:text-accent">
+                  <Link to={`/watch?v=${v.video_id}`} className="text-[13px] font-medium line-clamp-2 hover:text-accent leading-snug">
                     {v.title}
                   </Link>
-                  {v.author && <span className="text-xs text-text-2">{v.author}</span>}
+                  {v.author && <span className="text-[11px] text-text-2">{v.author}</span>}
                 </div>
+                {/* Remove — visible on hover */}
                 <button
-                  className="bg-transparent text-text-2 px-2 py-1 text-sm flex-shrink-0 hover:text-[#ff6666]"
+                  className="flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity duration-150 bg-transparent border-transparent text-text-2/60 w-7 h-7 rounded-full flex items-center justify-center hover:bg-red-500/15 hover:text-red-400 hover:border-transparent text-sm"
                   onClick={() => removeVideo(v.video_id)}
-                  title="Remove"
+                  title="Remove from playlist"
                 >
                   &#10005;
                 </button>
@@ -500,8 +526,25 @@ export default function Playlists({ embedded = false }: PlaylistsProps) {
           titleContainerClassName="w-full md:max-w-none md:flex-1"
           titleClassName="w-full"
           actions={
-            <button className="btn-primary" onClick={() => setShowCreateForm((v) => !v)}>
-              {showCreateForm ? 'Cancel' : '+ New playlist'}
+            <button
+              className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-[13px] font-semibold transition-all duration-200 active:scale-[0.97] ${showCreateForm ? 'border border-border/70 bg-transparent text-text-2 hover:border-border hover:text-text' : 'border border-accent/70 bg-accent/10 text-accent shadow-sm hover:bg-accent hover:text-on-accent hover:shadow-accent/20 hover:shadow-md'}`}
+              onClick={() => setShowCreateForm((v) => !v)}
+            >
+              {showCreateForm ? (
+                <>
+                  <svg viewBox="0 0 24 24" className="h-[13px] w-[13px]" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M18 6 6 18M6 6l12 12" />
+                  </svg>
+                  Cancel
+                </>
+              ) : (
+                <>
+                  <svg viewBox="0 0 24 24" className="h-[13px] w-[13px]" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M12 5v14M5 12h14" />
+                  </svg>
+                  New playlist
+                </>
+              )}
             </button>
           }
           stats={[
@@ -563,48 +606,87 @@ export default function Playlists({ embedded = false }: PlaylistsProps) {
       {visiblePlaylists.length > 0 && (
         <div className={`video-grid ${embedded ? 'mt-4' : 'mt-6'}`}>
           {visiblePlaylists.map((pl) => (
-            <div key={pl.id} className="flex flex-col gap-2">
+            <div key={pl.id} className="group flex flex-col gap-2.5">
+              {/* Thumbnail */}
               <div
-                className="relative aspect-video cursor-pointer overflow-hidden rounded-[22px] border border-border/70 bg-bg-3"
+                className="relative aspect-video cursor-pointer overflow-hidden rounded-sheet border border-border/70 bg-bg-3 transition-all duration-200 group-hover:border-accent/30 group-hover:shadow-xl group-hover:shadow-black/30"
                 onClick={() => navigate(`/playlists?id=${pl.id}`)}
               >
                 {pl.first_thumb ? (
-                  <img src={pl.first_thumb} alt={pl.title} className="w-full h-full object-cover" />
+                  <img
+                    src={pl.first_thumb}
+                    alt={pl.title}
+                    className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
+                    loading="lazy"
+                    onLoad={(e) => {
+                      // YouTube serves its gray "thumbnail unavailable" image as a valid 120x90 body
+                      // (HTTP 404), so onError never fires. Detect that placeholder by its size and
+                      // fall back to hqdefault.jpg, which exists for virtually every video.
+                      const img = e.currentTarget
+                      if (img.dataset.fellBack) return
+                      if (img.naturalWidth === 120 && img.naturalHeight === 90) {
+                        img.dataset.fellBack = '1'
+                        img.src = img.src
+                          .replace('/vi_webp/', '/vi/')
+                          .replace('maxresdefault.webp', 'hqdefault.jpg')
+                          .replace('maxresdefault.jpg', 'hqdefault.jpg')
+                      }
+                    }}
+                  />
                 ) : (
-                  <div className="flex items-center justify-center h-full text-[32px] text-text-2">&#9654;</div>
+                  <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-gradient-to-br from-accent/12 via-bg-3 to-bg-2 text-text-2">
+                    <svg viewBox="0 0 24 24" className="h-9 w-9 opacity-40" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M3 6h13M3 12h13M3 18h8" />
+                      <path d="m17 14.5 5.5 3.5-5.5 3.5z" fill="currentColor" stroke="none" />
+                    </svg>
+                    {pl.video_count === 0 ? (
+                      <span className="text-[11px] opacity-50">Empty playlist</span>
+                    ) : null}
+                  </div>
                 )}
-                <span className="absolute bottom-1 right-1 bg-black/80 text-white text-[11px] px-1.5 py-px rounded-[3px]">
-                  {pl.video_count} videos
+                {/* Play overlay */}
+                <div className="absolute inset-0 flex items-center justify-center bg-black/0 transition-all duration-200 group-hover:bg-black/45 pointer-events-none">
+                  <div className="opacity-0 scale-75 group-hover:opacity-100 group-hover:scale-100 transition-all duration-200 w-11 h-11 rounded-full bg-white/95 flex items-center justify-center text-black text-lg pl-0.5 shadow-lg">
+                    ▶
+                  </div>
+                </div>
+                {/* Video count badge */}
+                <span className="absolute bottom-2 right-2 bg-black/75 text-white text-[11px] px-2 py-0.5 rounded-full backdrop-blur-sm font-medium">
+                  {pl.video_count} {pl.video_count === 1 ? 'video' : 'videos'}
                 </span>
+                {/* Category overlap badge */}
                 {overlapMap[pl.id] && (
-                  <span className="absolute top-1 left-1 bg-accent/90 text-white text-[10px] px-1.5 py-px rounded-[3px]" title={`${overlapMap[pl.id].overlap} of ${overlapMap[pl.id].total} videos in "${panelSelected?.name}"`}>
+                  <span className="absolute top-2 left-2 bg-accent/90 text-white text-[10px] px-2 py-0.5 rounded-full backdrop-blur-sm font-medium" title={`${overlapMap[pl.id].overlap} of ${overlapMap[pl.id].total} videos in "${panelSelected?.name}"`}>
                     {overlapMap[pl.id].overlap}/{overlapMap[pl.id].total}
                   </span>
                 )}
               </div>
-              <div className="flex flex-col gap-1">
+
+              {/* Info & actions */}
+              <div className="flex flex-col gap-2 px-0.5">
                 {editingId === pl.id ? (
-                  <form className="flex gap-1" onSubmit={saveEdit}>
-                    <input value={editTitle} onChange={(e) => setEditTitle(e.target.value)} className="flex-1 text-[13px] px-1.5 py-0.5" />
-                    <button type="submit">Save</button>
+                  <form className="flex gap-1.5" onSubmit={saveEdit}>
+                    <input value={editTitle} onChange={(e) => setEditTitle(e.target.value)} className="flex-1 text-[13px] px-2 py-1" autoFocus />
+                    <button type="submit" className="btn-primary text-[12px]">Save</button>
+                    <button type="button" className="text-[12px]" onClick={() => setEditingId(null)}>Cancel</button>
                   </form>
                 ) : (
                   <>
                     <span
-                      className="text-[13px] font-semibold cursor-pointer hover:text-accent"
+                      className="text-[13px] font-semibold cursor-pointer hover:text-accent leading-snug line-clamp-2"
                       onClick={() => navigate(`/playlists?id=${pl.id}`)}
                     >
                       {pl.title}
                     </span>
-                    <div className="flex gap-1 flex-wrap">
+                    <div className="flex gap-1.5 flex-wrap items-center">
                       <button
-                        className="text-[11px] px-2 py-0.5 bg-transparent border border-border hover:bg-bg-3"
+                        className="text-[11px] px-2.5 py-1 rounded-full bg-transparent border border-border/70 text-text-2 hover:border-accent/50 hover:text-accent hover:bg-transparent"
                         onClick={() => { setEditingId(pl.id); setEditTitle(pl.title) }}
                       >
-                        Edit
+                        Rename
                       </button>
                       <button
-                        className="text-[11px] px-2 py-0.5 bg-transparent border border-border hover:bg-bg-3"
+                        className="text-[11px] px-2.5 py-1 rounded-full bg-transparent border border-border/70 text-text-2 hover:border-red-500/50 hover:text-red-400 hover:bg-transparent"
                         onClick={() => deletePlaylist(pl.id)}
                       >
                         Delete
@@ -619,7 +701,7 @@ export default function Playlists({ embedded = false }: PlaylistsProps) {
                         const queuePos = pending ? musicJobs.filter(j => j.status === 'pending').findIndex(j => j.playlist_id === pl.id) + 1 : null
                         return (
                           <button
-                            className={`text-[11px] px-2 py-0.5 border transition-colors ${(done || failed) ? 'border-accent/60 text-accent bg-accent/10' : busy ? 'border-border text-text-2 opacity-60' : 'border-border text-text-2 hover:border-accent/50 hover:text-accent'}`}
+                            className={`text-[11px] px-2.5 py-1 rounded-full border transition-colors ${(done || failed) ? 'border-accent/60 text-accent bg-accent/10 hover:bg-accent/15' : busy ? 'border-border/50 text-text-2 opacity-50 cursor-default' : 'border-border/70 text-text-2 hover:border-accent/50 hover:text-accent hover:bg-transparent'}`}
                             onClick={() => (done || failed) ? toggleMusicJob(pl) : !busy && toggleMusicJob(pl)}
                             disabled={busy}
                             title={running ? `Processing… ${job!.processed}/${job!.total}` : pending ? `Queued (#${queuePos})` : done ? `Done — click to reanalyze` : failed ? 'Failed — click to retry' : 'Get music recommendations'}

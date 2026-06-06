@@ -8,7 +8,7 @@ import type {
   Subscription,
   ChannelStat, ChannelBrowsePage, ChannelStatsSummary, UploadPattern,
 } from '../types'
-import { EmptyState, PageHero, SectionCard, SegmentedBar, SectionTitle } from '../components/PageChrome'
+import { EmptyState, PageHero, SectionCard, SectionTitle } from '../components/PageChrome'
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -55,9 +55,63 @@ const ALL_PATTERNS: UploadPattern[] = [
   'inactive','bursty','daily','frequent','weekly','biweekly','monthly','sporadic','rare','unknown'
 ]
 
-// ─── Channel card rating widget ───────────────────────────────────────────────
+// ─── Custom dropdown ──────────────────────────────────────────────────────────
 
-function ChannelRating({ channelId, channelName, initialRating, onChange }: {
+interface DropdownOption { value: string; label: string }
+
+function Dropdown({ label, options, value, onChange }: {
+  label?: string
+  options: DropdownOption[]
+  value: string
+  onChange: (v: string) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    function onDown(e: MouseEvent) {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [])
+
+  const current = options.find((o) => o.value === value)
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        onClick={() => setOpen((v) => !v)}
+        className="flex items-center gap-1.5 text-[12px] px-3 py-1.5 rounded-full bg-bg-3 hover:bg-border transition-colors border border-transparent hover:border-border"
+      >
+        {label && <span className="text-text-2 mr-0.5">{label}</span>}
+        <span className="text-text font-medium">{current?.label ?? 'Select'}</span>
+        <svg className="w-3 h-3 text-text-2 ml-0.5" viewBox="0 0 12 12" fill="currentColor">
+          <path d={open ? 'M2 8l4-4 4 4' : 'M2 4l4 4 4-4'} stroke="currentColor" strokeWidth="1.5" fill="none" strokeLinecap="round" strokeLinejoin="round"/>
+        </svg>
+      </button>
+      {open && (
+        <div className="absolute top-full mt-1.5 left-0 z-50 bg-bg-2 border border-border rounded-xl shadow-2xl min-w-[160px] py-1.5 overflow-hidden">
+          {options.map((o) => (
+            <button
+              key={o.value}
+              onClick={() => { onChange(o.value); setOpen(false) }}
+              className={`w-full text-left px-3 py-1.5 text-[12px] transition-colors ${
+                value === o.value ? 'text-accent bg-accent/10 font-medium' : 'text-text hover:bg-bg-3'
+              }`}
+            >
+              {o.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ─── Star rating widget ───────────────────────────────────────────────────────
+
+function ChannelStarRating({ channelId, channelName, initialRating, onChange }: {
   channelId: string
   channelName: string
   initialRating?: number | null
@@ -67,46 +121,48 @@ function ChannelRating({ channelId, channelName, initialRating, onChange }: {
   const [hover, setHover] = useState<number | null>(null)
   const [saving, setSaving] = useState(false)
 
-  async function handleRate(n: number) {
+  // 5 stars → ratings 2,4,6,8,10
+  const displayStars = hover ?? (rating != null ? Math.round(rating / 2) : 0)
+
+  async function handleClick(star: number) {
     if (saving) return
+    const newRating = star * 2
     setSaving(true)
     try {
-      if (rating === n) {
+      if (rating === newRating) {
         await api.removeChannelRating(channelId)
         setRating(null)
         onChange?.(null)
       } else {
-        await api.setChannelRating(channelId, n, channelName)
-        setRating(n)
-        onChange?.(n)
+        await api.setChannelRating(channelId, newRating, channelName)
+        setRating(newRating)
+        onChange?.(newRating)
       }
     } finally { setSaving(false) }
   }
 
-  const display = hover ?? rating ?? 0
   return (
     <div className="flex items-center gap-0.5" onMouseLeave={() => setHover(null)}>
-      {[1,2,3,4,5,6,7,8,9,10].map((n) => (
+      {[1, 2, 3, 4, 5].map((star) => (
         <button
-          key={n}
-          onMouseEnter={() => setHover(n)}
-          onClick={() => handleRate(n)}
+          key={star}
+          onMouseEnter={() => setHover(star)}
+          onClick={() => handleClick(star)}
           disabled={saving}
-          title={n === 1 ? 'Block' : `${n}/10`}
-          className={`w-3 h-3 rounded-sm transition-colors ${
-            n <= display
-              ? n === 1 ? 'bg-red-600' : n <= 4 ? 'bg-orange-500' : n <= 6 ? 'bg-yellow-500' : 'bg-accent'
-              : 'bg-bg-3 hover:bg-border'
+          title={`${star * 2}/10`}
+          className={`border-0 bg-transparent p-0 w-5 h-5 flex items-center justify-center text-[16px] leading-none transition-all duration-100 hover:scale-125 hover:bg-transparent hover:border-transparent hover:text-inherit ${
+            star <= displayStars ? 'text-yellow-400' : 'text-text-2/30 hover:text-yellow-300/50'
           }`}
-        />
+        >
+          ★
+        </button>
       ))}
       {rating != null && (
-        <span className="text-[10px] text-text-2 ml-0.5">{rating}/10</span>
+        <span className="text-[10px] text-text-2 ml-1 tabular-nums">{rating}/10</span>
       )}
     </div>
   )
 }
-
 
 function ChannelCategoryBadge({ channelId }: { channelId: string }) {
   const { selected, channelIds } = useCategoryPanel()
@@ -134,8 +190,7 @@ function ChannelCard({ ch, onUnsubscribe }: {
 }) {
   const navigate = useNavigate()
   const [videoSort, setVideoSort] = useState<VideoSort>('newest')
-  const [rating, setRating] = useState<number | null>(ch.rating ?? null)
-  const [refreshing, setRefreshing] = useState(false)
+  const [collapsed, setCollapsed] = useState(true)
   const scrollRef = useRef<HTMLDivElement>(null)
 
   const sortedVideos = [...ch.recent_videos].sort((a, b) => {
@@ -144,120 +199,120 @@ function ChannelCard({ ch, onUnsubscribe }: {
   })
 
   const pm = PATTERN_META[ch.pattern ?? 'unknown']
-
-  async function handleRefresh() {
-    setRefreshing(true)
-    try { await api.refreshOneChannelStats(ch.channel_id) } finally { setRefreshing(false) }
-  }
-
   const notCached = !ch.fetched_at
+  const hasVideos = ch.recent_videos.length > 0
 
   return (
-    <div className="border border-border rounded-app bg-bg-2 overflow-hidden">
+    <div className="border border-border rounded-xl bg-bg-2 overflow-hidden transition-shadow hover:shadow-md hover:shadow-black/20">
       {/* Header */}
-      <div className="flex items-start gap-3 px-3 pt-3 pb-2">
+      <div
+        className="flex items-center gap-3 px-3.5 py-3 cursor-pointer select-none"
+        onClick={() => setCollapsed((c) => !c)}
+      >
         {/* Avatar */}
-        <Link to={`/channel/${ch.channel_id}`} className="flex-shrink-0">
+        <Link
+          to={`/channel/${ch.channel_id}`}
+          className="flex-shrink-0"
+          onClick={(e) => e.stopPropagation()}
+        >
           {ch.thumbnail ? (
-            <img src={ch.thumbnail} alt="" className="w-12 h-12 rounded-full object-cover" />
+            <img
+              loading="lazy"
+              src={ch.thumbnail}
+              alt=""
+              className="w-11 h-11 rounded-full object-cover ring-2 ring-border hover:ring-accent transition-all"
+            />
           ) : (
-            <div className="w-12 h-12 rounded-full bg-bg-3 flex items-center justify-center text-lg font-semibold text-text-2">
+            <div className="w-11 h-11 rounded-full bg-gradient-to-br from-bg-3 to-border flex items-center justify-center text-base font-bold text-text-2">
               {ch.channel_name?.[0] || '?'}
             </div>
           )}
         </Link>
 
-        {/* Name + rating + meta */}
+        {/* Content */}
         <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 flex-wrap mb-1">
-            <Link to={`/channel/${ch.channel_id}`} className="text-[14px] font-semibold hover:text-accent truncate">
+          {/* Top row: name + badges */}
+          <div className="flex items-center gap-1.5 flex-wrap mb-1">
+            <Link
+              to={`/channel/${ch.channel_id}`}
+              className="text-[13px] font-semibold hover:text-accent truncate"
+              onClick={(e) => e.stopPropagation()}
+            >
               {ch.channel_name}
             </Link>
             {ch.category_name && (
-              <span className="text-[9px] bg-blue-500/20 text-blue-400 px-1.5 py-0.5 rounded-full border border-blue-500/30 shrink-0" title={`Category: ${ch.category_name}`}>
+              <span className="text-[9px] bg-blue-500/15 text-blue-400 px-1.5 py-0.5 rounded-full border border-blue-500/25 shrink-0">
                 {ch.category_name}
               </span>
             )}
-            <ChannelCategoryBadge channelId={ch.channel_id} />
-            <ChannelRating
-              channelId={ch.channel_id}
-              channelName={ch.channel_name}
-              initialRating={ch.rating}
-              onChange={setRating}
-            />
-          </div>
-
-          {/* Stats row */}
-          <div className="flex items-center gap-2 flex-wrap text-[11px] text-text-2">
-            {ch.sub_count != null && <span>{fmtNum(ch.sub_count)} subs</span>}
-            {ch.video_count != null && <span>{fmtNum(ch.video_count)} videos</span>}
-            {ch.last_upload_at && (
-              <span>Last: <span className="text-text">{timeAgo(ch.last_upload_at)}</span></span>
-            )}
-            {ch.avg_interval_days && (
-              <span>Cadence: <span className="text-text">{fmtInterval(ch.avg_interval_days)}</span></span>
-            )}
-          </div>
-
-          {/* Pattern badge + themes */}
-          <div className="flex items-center gap-1.5 flex-wrap mt-1.5">
             {ch.pattern && (
-              <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium ${pm.color}`}>
+              <span className={`text-[9px] px-1.5 py-0.5 rounded-full font-medium shrink-0 ${pm.color}`}>
                 {pm.label}
               </span>
             )}
-            {ch.themes.map((t) => (
-              <span key={t} className="text-[10px] bg-bg-3 text-text-2 px-1.5 py-0.5 rounded-full">{t}</span>
-            ))}
             {notCached && (
-              <span className="text-[10px] text-text-2 italic">Not scanned yet</span>
+              <span className="text-[9px] text-text-2 italic shrink-0">not scanned</span>
             )}
           </div>
+
+          {/* Star rating */}
+          <div className="flex items-center gap-3 flex-wrap" onClick={(e) => e.stopPropagation()}>
+            <ChannelStarRating
+              channelId={ch.channel_id}
+              channelName={ch.channel_name}
+              initialRating={ch.rating}
+            />
+            {/* Stats inline */}
+            <div className="flex items-center gap-2 text-[11px] text-text-2">
+              {ch.sub_count != null && <span>{fmtNum(ch.sub_count)} subs</span>}
+              {ch.last_upload_at && (
+                <span className="text-text-2">· <span className="text-text">{timeAgo(ch.last_upload_at)}</span></span>
+              )}
+              {ch.avg_interval_days && (
+                <span className="text-text-2">· <span className="text-text">{fmtInterval(ch.avg_interval_days)}</span></span>
+              )}
+            </div>
+          </div>
+
+          {/* Themes */}
+          {ch.themes.length > 0 && (
+            <div className="flex items-center gap-1 flex-wrap mt-1">
+              {ch.themes.map((t) => (
+                <span key={t} className="text-[9px] bg-bg-3 text-text-2 px-1.5 py-0.5 rounded-full">{t}</span>
+              ))}
+            </div>
+          )}
         </div>
 
-        {/* Actions */}
-        <div className="flex flex-col gap-1 items-end flex-shrink-0">
+        {/* Right actions */}
+        <div className="flex items-center gap-1.5 flex-shrink-0 ml-1" onClick={(e) => e.stopPropagation()}>
+          <span onClick={(e) => e.stopPropagation()}>
+            <ChannelCategoryBadge channelId={ch.channel_id} />
+          </span>
           <button
-            className="text-[11px] px-2 py-0.5 bg-transparent border border-border rounded hover:bg-bg-3"
-            onClick={handleRefresh}
-            disabled={refreshing}
-            title="Re-scan this channel"
-          >
-            {refreshing ? '↻' : '↻'} Scan
-          </button>
-          <button
-            className="text-[11px] px-2 py-0.5 bg-transparent border border-border rounded hover:bg-[#2a1010] hover:border-[#5a2020] hover:text-[#ff8888]"
+            className="text-[11px] px-3 py-1.5 bg-transparent border border-red-500/25 text-red-400/60 rounded-full hover:border-red-400/60 hover:text-red-400 hover:bg-red-500/8 transition-all duration-150"
             onClick={() => onUnsubscribe(ch.channel_id)}
           >
-            Unsub
+            Unsubscribe
           </button>
         </div>
       </div>
 
-      {/* Video row */}
-      {ch.recent_videos.length > 0 && (
-        <div className="px-3 pb-3">
-          <div className="flex items-center gap-2 mb-1.5">
-            <span className="text-[11px] text-text-2">Videos:</span>
+      {/* Video strip */}
+      {!collapsed && hasVideos && (
+        <div className="border-t border-border/60 px-3.5 pb-3 pt-2.5 bg-bg-3/20">
+          <div className="flex items-center gap-2 mb-2">
             {(['newest', 'popular'] as VideoSort[]).map((s) => (
               <button
                 key={s}
                 onClick={() => setVideoSort(s)}
-                className={`text-[10px] px-2 py-0.5 rounded-full transition-colors ${
-                  videoSort === s ? 'bg-accent text-white' : 'bg-bg-3 text-text-2 hover:text-text'
+                className={`text-[10px] px-2.5 py-0.5 rounded-full transition-colors ${
+                  videoSort === s ? 'bg-accent text-on-accent' : 'bg-bg-3 text-text-2 hover:text-text'
                 }`}
               >
                 {s === 'newest' ? 'Newest' : 'Popular'}
               </button>
             ))}
-            {videoSort === 'popular' && (
-              <button
-                onClick={() => setVideoSort('newest')}
-                className="text-[10px] px-2 py-0.5 rounded-full bg-bg-3 text-text-2 hover:text-text"
-              >
-                My rating
-              </button>
-            )}
           </div>
           <div
             ref={scrollRef}
@@ -268,17 +323,17 @@ function ChannelCard({ ch, onUnsubscribe }: {
               <a
                 key={v.video_id}
                 href={`/watch?v=${v.video_id}`}
-                className="flex-shrink-0 w-[140px]"
+                className="flex-shrink-0 w-[136px]"
                 onClick={(e) => { if (!e.ctrlKey && !e.metaKey && !e.shiftKey) { e.preventDefault(); navigate(`/watch?v=${v.video_id}`) } }}
               >
-                <div className="relative aspect-video rounded overflow-hidden bg-bg-3 mb-1 hover:opacity-80 transition-opacity">
+                <div className="relative aspect-video rounded-lg overflow-hidden bg-bg-3 mb-1 hover:opacity-80 transition-opacity">
                   {v.thumbnail ? (
-                    <img src={v.thumbnail} alt="" className="w-full h-full object-cover" />
+                    <img src={v.thumbnail} alt="" className="w-full h-full object-cover" loading="lazy" />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center text-text-2 text-xl">▶</div>
                   )}
                   {v.my_rating != null && (
-                    <span className="absolute top-0.5 left-0.5 bg-black/70 text-[9px] px-1 rounded text-accent font-bold">
+                    <span className="absolute top-0.5 left-0.5 bg-black/70 text-[9px] px-1 rounded text-yellow-400 font-bold">
                       ★{v.my_rating}
                     </span>
                   )}
@@ -300,8 +355,8 @@ function ChannelCard({ ch, onUnsubscribe }: {
         </div>
       )}
 
-      {ch.recent_videos.length === 0 && ch.fetched_at && (
-        <p className="px-3 pb-3 text-[11px] text-text-2 italic">No recent videos found.</p>
+      {!collapsed && !hasVideos && ch.fetched_at && (
+        <p className="border-t border-border/60 px-3.5 py-2 text-[11px] text-text-2 italic bg-bg-3/20">No recent videos found.</p>
       )}
     </div>
   )
@@ -318,32 +373,29 @@ function BrowseTab({ subs, onUnsubscribe }: {
   const [summary, setSummary] = useState<ChannelStatsSummary | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [analyzeOpen, setAnalyzeOpen] = useState(false)
   // Filters
   const [search, setSearch] = useState('')
   const [searchInput, setSearchInput] = useState('')
   const [pattern, setPattern] = useState<UploadPattern | ''>('')
   const [hideRated, setHideRated] = useState(false)
   const [hideCategorized, setHideCategorized] = useState(false)
-  const [sort, setSort] = useState('name')
-  const PER_PAGE = 20
+  const [sort, setSort] = useState('rating_date')
+  const [perPage, setPerPage] = useState(50)
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  function loadPage(p: number, s = search, pat = pattern, hr = hideRated, so = sort, hc = hideCategorized) {
+  function loadPage(p: number, s = search, pat = pattern, hr = hideRated, so = sort, hc = hideCategorized, pp = perPage) {
     setLoading(true)
     setError(null)
-    api.browseChannels({ page: p, per_page: PER_PAGE, search: s, pattern: pat || undefined, hide_rated: hr, sort: so, hide_categorized: hc })
+    api.browseChannels({ page: p, per_page: pp, search: s, pattern: pat || undefined, hide_rated: hr, sort: so, hide_categorized: hc })
       .then((d) => { setData(d); setPage(p) })
       .catch((e: Error) => setError(e.message))
       .finally(() => setLoading(false))
   }
 
-  function loadSummary() {
-    api.browseChannelsSummary().then(setSummary).catch(() => {})
-  }
-
   useEffect(() => {
     loadPage(1)
-    loadSummary()
+    api.browseChannelsSummary().then(setSummary).catch(() => {})
   }, [])
 
   function handleSearchInput(val: string) {
@@ -372,7 +424,12 @@ function BrowseTab({ subs, onUnsubscribe }: {
 
   function handleSort(s: string) {
     setSort(s)
-    loadPage(1, search, pattern, hideRated, s, hideCategorized)
+    loadPage(1, search, pattern, hideRated, s, hideCategorized, perPage)
+  }
+
+  function handlePerPage(pp: number) {
+    setPerPage(pp)
+    loadPage(1, search, pattern, hideRated, sort, hideCategorized, pp)
   }
 
   function handleUnsub(channelId: string) {
@@ -382,92 +439,145 @@ function BrowseTab({ subs, onUnsubscribe }: {
 
   const uncached = summary ? summary.total - summary.cached : null
 
+  // Build cadence dropdown options from summary
+  const cadenceOptions: DropdownOption[] = [
+    { value: '', label: 'All cadences' },
+    ...ALL_PATTERNS
+      .filter((p) => summary ? (summary.patterns[p] ?? 0) > 0 : true)
+      .map((p) => ({
+        value: p,
+        label: summary
+          ? `${PATTERN_META[p].label} (${summary.patterns[p] ?? 0})`
+          : PATTERN_META[p].label,
+      })),
+  ]
+
+  const sortOptions: DropdownOption[] = [
+    { value: 'rating_date', label: 'Rating + Date' },
+    { value: 'last_upload', label: 'Last upload' },
+    { value: 'rating', label: 'Rating' },
+    { value: 'name', label: 'A – Z' },
+    { value: 'video_count', label: 'Video count' },
+  ]
+
+  const perPageOptions: DropdownOption[] = [
+    { value: '20', label: '20 / page' },
+    { value: '50', label: '50 / page' },
+    { value: '100', label: '100 / page' },
+  ]
+
   return (
     <div>
-      <ChannelAutoscanPanel className="mb-4" />
-      {/* Summary bar */}
-      {summary && (
-        <div className="flex items-center gap-3 mb-3 flex-wrap">
-          <span className="text-[12px] text-text-2">
-            {summary.cached}/{summary.total} channels scanned
-            {uncached != null && uncached > 0 && (
-              <span className="text-orange-400"> · {uncached} pending</span>
+      {/* Collapsible analyze section */}
+      <div className="border border-border rounded-xl mb-4 overflow-hidden">
+        <button
+          className="w-full flex items-center justify-between px-4 py-2.5 hover:bg-bg-3/60 transition-colors text-left"
+          onClick={() => setAnalyzeOpen((v) => !v)}
+        >
+          <span className="flex items-center gap-2.5">
+            <span className="text-[10px] uppercase tracking-widest text-text-2 font-medium">Analyze</span>
+            <span className="text-[13px] font-medium text-text">Channel Autoscan</span>
+            {summary && (
+              <span className="text-[11px] text-text-2">
+                {summary.cached}/{summary.total} scanned
+                {uncached != null && uncached > 0 && (
+                  <span className="text-orange-400"> · {uncached} pending</span>
+                )}
+              </span>
             )}
           </span>
-        </div>
-      )}
-
-      {/* Pattern breakdown chips (from summary) */}
-      {summary && Object.keys(summary.patterns).length > 0 && (
-        <div className="flex flex-wrap gap-1.5 mb-3">
-          <button
-            onClick={() => handlePattern('')}
-            className={`text-[10px] px-2 py-0.5 rounded-full transition-colors ${!pattern ? 'bg-accent text-white' : 'bg-bg-3 text-text-2 hover:text-text'}`}
-          >
-            All ({summary.total})
-          </button>
-          {ALL_PATTERNS.filter((p) => summary.patterns[p] > 0).map((p) => {
-            const pm = PATTERN_META[p]
-            return (
-              <button
-                key={p}
-                onClick={() => handlePattern(p === pattern ? '' : p)}
-                className={`text-[10px] px-2 py-0.5 rounded-full transition-colors ${pattern === p ? 'ring-1 ring-accent ' + pm.color : pm.color + ' opacity-70 hover:opacity-100'}`}
-              >
-                {pm.label} ({summary.patterns[p]})
-              </button>
-            )
-          })}
-          {summary.patterns['uncached'] > 0 && (
-            <span className="text-[10px] text-text-2 px-2 py-0.5">
-              {summary.patterns['uncached']} not yet scanned
-            </span>
-          )}
-        </div>
-      )}
+          <svg className="w-3.5 h-3.5 text-text-2 transition-transform duration-200" style={{ transform: analyzeOpen ? 'rotate(180deg)' : 'rotate(0deg)' }} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M2 4l4 4 4-4"/>
+          </svg>
+        </button>
+        {analyzeOpen && (
+          <div className="border-t border-border">
+            <ChannelAutoscanPanel />
+          </div>
+        )}
+      </div>
 
       {/* Filter bar */}
       <div className="flex gap-2 mb-4 flex-wrap items-center">
-        <input
-          type="search"
-          value={searchInput}
-          onChange={(e) => handleSearchInput(e.target.value)}
-          placeholder={`Search ${subs.length} channels…`}
-          className="flex-1 min-w-[180px] text-[13px]"
+        <div className="relative flex-1 min-w-[180px]">
+          <input
+            type="text"
+            value={searchInput}
+            onChange={(e) => handleSearchInput(e.target.value)}
+            placeholder={`Search ${subs.length} channels…`}
+            className="w-full text-[13px] pr-8"
+          />
+          {searchInput && (
+            <button
+              type="button"
+              onClick={() => handleSearchInput('')}
+              className="absolute right-2 top-1/2 -translate-y-1/2 h-5 w-5 border-0 bg-transparent p-0 flex items-center justify-center text-text-2/60 hover:text-text hover:border-transparent hover:bg-transparent rounded-full text-[14px] leading-none"
+              aria-label="Clear search"
+            >
+              ×
+            </button>
+          )}
+        </div>
+
+        <Dropdown
+          label="Order:"
+          options={sortOptions}
+          value={sort}
+          onChange={handleSort}
         />
-        <label className="flex items-center gap-1.5 text-[12px] text-text-2 cursor-pointer select-none">
-          <input
-            type="checkbox"
-            checked={hideRated}
-            onChange={(e) => handleHideRated(e.target.checked)}
-            className="accent-accent"
-          />
-          Hide rated
-        </label>
-        <label className="flex items-center gap-1.5 text-[12px] text-text-2 cursor-pointer select-none">
-          <input
-            type="checkbox"
-            checked={hideCategorized}
-            onChange={(e) => handleHideCategorized(e.target.checked)}
-            className="accent-accent"
-          />
-          Hide categorized
-        </label>
-        <span className="text-[12px] text-text-2">Sort:</span>
-        {[
-          { v: 'name', l: 'A–Z' },
-          { v: 'last_upload', l: 'Last upload' },
-          { v: 'rating', l: 'My rating' },
-          { v: 'video_count', l: 'Videos' },
-        ].map(({ v, l }) => (
+
+        <Dropdown
+          options={cadenceOptions}
+          value={pattern}
+          onChange={(v) => handlePattern(v as UploadPattern | '')}
+        />
+
+        <Dropdown
+          options={perPageOptions}
+          value={String(perPage)}
+          onChange={(v) => handlePerPage(Number(v))}
+        />
+
+        {/* Hide filters as icon toggle buttons */}
+        <div className="flex items-center gap-1.5 ml-auto">
           <button
-            key={v}
-            onClick={() => handleSort(v)}
-            className={`text-[11px] px-2.5 py-1 rounded-full transition-colors ${sort === v ? 'bg-accent text-white' : 'bg-bg-3 text-text-2 hover:text-text'}`}
+            onClick={() => handleHideRated(!hideRated)}
+            title={hideRated ? 'Show rated channels' : 'Hide rated channels'}
+            className={`flex items-center gap-1 text-[11px] px-2.5 py-1.5 rounded-full border transition-colors ${
+              hideRated
+                ? 'border-accent bg-accent/10 text-accent'
+                : 'border-border text-text-2 hover:text-text hover:border-border'
+            }`}
           >
-            {l}
+            <svg className="w-3 h-3" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+              {hideRated ? (
+                <><path d="M1 1l10 10M4.5 4.7A2 2 0 0 0 7.3 7.5"/><path d="M2 3.5C1 4.3 1 6 6 6c.5 0 1 0 1.5-.1M10 8.5C11 7.7 11 6 6 6c-.5 0-1 0-1.5.1"/></>
+              ) : (
+                <><circle cx="6" cy="6" r="2"/><path d="M1 6c1-2.5 2.7-4 5-4s4 1.5 5 4c-1 2.5-2.7 4-5 4S2 8.5 1 6z"/></>
+              )}
+            </svg>
+            <span>★ Rated</span>
           </button>
-        ))}
+
+          <button
+            onClick={() => handleHideCategorized(!hideCategorized)}
+            title={hideCategorized ? 'Show categorized channels' : 'Hide categorized channels'}
+            className={`flex items-center gap-1 text-[11px] px-2.5 py-1.5 rounded-full border transition-colors ${
+              hideCategorized
+                ? 'border-accent bg-accent/10 text-accent'
+                : 'border-border text-text-2 hover:text-text hover:border-border'
+            }`}
+          >
+            <svg className="w-3 h-3" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+              {hideCategorized ? (
+                <><path d="M1 1l10 10"/><path d="M4 2h5.5a1 1 0 0 1 1 1v5.5M2 4v6a1 1 0 0 0 1 1h6"/></>
+              ) : (
+                <><path d="M2 4a1 1 0 0 1 1-1h2l1.5 1.5H9a1 1 0 0 1 1 1V9a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4z"/></>
+              )}
+            </svg>
+            <span>Categorized</span>
+          </button>
+        </div>
       </div>
 
       {loading && <div className="spinner">Loading…</div>}
@@ -480,14 +590,14 @@ function BrowseTab({ subs, onUnsubscribe }: {
       {data && data.items.length > 0 && (
         <>
           <div className="text-[11px] text-text-2 mb-3">{data.total} channels</div>
-          <div className="flex flex-col gap-3">
+          <div className="flex flex-col gap-2.5">
             {data.items.map((ch) => (
               <ChannelCard key={ch.channel_id} ch={ch} onUnsubscribe={handleUnsub} />
             ))}
           </div>
 
           {/* Pagination */}
-          {data.total > PER_PAGE && (
+          {data.total > perPage && (
             <div className="flex items-center gap-2 justify-center mt-6">
               <button
                 disabled={page <= 1}
@@ -497,10 +607,10 @@ function BrowseTab({ subs, onUnsubscribe }: {
                 ← Prev
               </button>
               <span className="text-[12px] text-text-2">
-                Page {page} / {Math.ceil(data.total / PER_PAGE)}
+                Page {page} / {Math.ceil(data.total / perPage)}
               </span>
               <button
-                disabled={page >= Math.ceil(data.total / PER_PAGE)}
+                disabled={page >= Math.ceil(data.total / perPage)}
                 onClick={() => loadPage(page + 1)}
                 className="disabled:opacity-40"
               >

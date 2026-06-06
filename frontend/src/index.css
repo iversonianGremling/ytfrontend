@@ -4,15 +4,34 @@
 
 :root {
   color-scheme: dark;
-  --color-bg: 6 10 18;
-  --color-bg-2: 11 16 28;
-  --color-bg-3: 19 26 40;
-  --color-border: 47 62 88;
-  --color-text: 239 244 255;
-  --color-text-2: 145 160 188;
-  --color-accent: 255 92 98;
-  --color-accent-hover: 255 122 126;
-  --color-accent-2: 96 232 205;
+  /* Palette: "GYST-lite" — neutral charcoal base (from GYST / ct151), accents lifted lighter
+     than GYST for readability. Video = light violet, music = pink. */
+  --color-bg: 13 13 15;
+  --color-bg-2: 22 22 26;
+  --color-bg-3: 30 30 36;
+  /* one step lighter than bg-3 — hover/raised surface for buttons & rows */
+  --color-bg-4: 38 38 46;
+  --color-border: 48 48 58;
+  --color-text: 232 232 240;
+  --color-text-2: 152 152 176;
+  --color-accent: 167 139 250;
+  --color-accent-hover: 196 181 253;
+  --color-accent-2: 244 114 182;
+  /* Music app accent — single token so the music identity is swappable in one place.
+     Distinct identity: violet for the video app, pink for the music app. */
+  --color-music-accent: 244 114 182;
+  --color-music-accent-hover: 249 168 212;
+  /* Dark text for use ON filled accent/music surfaces (the light accent fails white text). */
+  --color-on-accent: 26 22 32;
+  /* Semantic status colors (from GYST). */
+  --color-danger: 251 113 133;
+  --color-success: 52 211 153;
+  --color-warning: 251 191 36;
+  /* Radius scale (opinionated): control < card < panel < sheet. rounded-full untouched. */
+  --radius-control: 8px;
+  --radius-card: 12px;
+  --radius-panel: 16px;
+  --radius-sheet: 22px;
 }
 
 html {
@@ -37,7 +56,7 @@ body {
 }
 
 ::selection {
-  background: rgba(255, 92, 98, 0.32);
+  background: rgb(var(--color-accent) / 0.32);
   color: rgb(var(--color-text));
 }
 
@@ -96,8 +115,17 @@ body {
     @apply text-text no-underline transition-colors duration-200 hover:text-accent;
   }
 
+  /*
+   * Bare <button> default: a flat chip — visible (bg + padding + radius) but with an
+   * *invisible* (transparent) border. The old default stamped a visible `border border-border`
+   * + `hover:border-accent` on every button — the source of stray borders on things that only
+   * meant to be text/icon buttons (e.g. "Show more"). We keep a transparent 1px border so the
+   * box model is unchanged and any button that sets its own border *color* (e.g. active
+   * toggles) still renders correctly. Hover is a brightness lift, not a border flash.
+   * Buttons that set their own bg/border (player overlay, .secondary, .ghost) override freely.
+   */
   button {
-    @apply inline-flex items-center justify-center gap-2 rounded-sm border border-border bg-bg-3 px-3 py-1.5 text-[13px] font-medium text-text transition-colors duration-200 hover:border-accent hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-45;
+    @apply inline-flex cursor-pointer items-center justify-center gap-2 rounded-md border border-transparent bg-bg-3 px-3 py-1.5 text-[13px] font-medium text-text transition-[filter,color,background-color,border-color,transform] duration-200 hover:brightness-125 hover:text-white active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-45;
     box-shadow: none;
     touch-action: manipulation;
   }
@@ -109,7 +137,7 @@ body {
   input,
   select,
   textarea {
-    @apply rounded-[16px] border border-border bg-bg-2 px-3 py-2 text-sm text-text outline-none transition-colors duration-200 placeholder:text-text-2 focus:border-accent focus:ring-2 focus:ring-accent;
+    @apply rounded-panel border border-border bg-bg-2 px-3 py-2 text-sm text-text outline-none transition-colors duration-200 placeholder:text-text-2 focus:border-accent focus:ring-2 focus:ring-accent;
     box-shadow: none;
   }
 
@@ -118,7 +146,31 @@ body {
   }
 }
 
+/* Suppress native browser clear button on search inputs */
+input[type='search']::-webkit-search-cancel-button {
+  display: none;
+}
+
 @layer components {
+  /* Naked inline button — strips the chip bg/padding for ✕ / dismiss glyphs and text links */
+  .ghost {
+    @apply border-0 bg-transparent px-0 py-0 min-h-0 shadow-none leading-none hover:bg-transparent;
+  }
+  .ghost:hover {
+    @apply border-0 bg-transparent;
+  }
+
+  /* Square/circular icon button — transparent until hover, no chip bg or border. */
+  .btn-icon {
+    @apply border-0 bg-transparent px-0 py-0 text-text-2 hover:bg-white/10 hover:text-text;
+  }
+
+  /* Explicit chip — same flat look as the bare <button> default, for when a wrapper
+     (e.g. .ghost ancestor) has reset styles and the chip look needs to be re-asserted. */
+  .btn {
+    @apply rounded-md bg-bg-3 px-3 py-1.5 text-[13px] font-medium text-text hover:bg-bg-4 hover:text-white;
+  }
+
   .player-shell {
     transform-origin: top right;
     will-change: transform, opacity;
@@ -133,8 +185,8 @@ body {
   }
 
   .btn-primary {
-    @apply border-transparent bg-accent text-white hover:bg-accent-hover hover:border-transparent;
-    box-shadow: none;
+    @apply rounded-full border-transparent bg-accent text-on-accent hover:bg-accent-hover hover:border-transparent hover:text-on-accent;
+    box-shadow: 0 6px 18px -8px rgb(var(--color-accent) / 0.55);
   }
 
   .secondary,
@@ -143,12 +195,13 @@ body {
   }
 
   .page-container {
-    @apply mx-auto w-full max-w-[1560px] px-3 pb-3 pt-0 sm:px-4 sm:pb-4 lg:px-5 lg:pb-5;
+    @apply mx-auto w-full max-w-[1800px] px-3 pb-3 pt-3 sm:px-4 sm:pb-4 sm:pt-4 lg:px-5 lg:pb-5 lg:pt-5;
   }
 
   .page-hero {
-    @apply rounded-[16px] border border-border px-3.5 py-3 sm:px-4;
+    @apply rounded-panel border border-border px-3.5 py-3 sm:px-4;
     background: rgb(var(--color-bg-2));
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3), 0 12px 32px -20px rgba(0, 0, 0, 0.55);
   }
 
   .hero-stat-card {
@@ -156,8 +209,9 @@ body {
   }
 
   .surface-panel {
-    @apply overflow-hidden rounded-[16px] border border-border p-3 sm:p-3.5;
+    @apply rounded-panel border border-border p-3 sm:p-3.5;
     background: rgb(var(--color-bg-2));
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3), 0 12px 32px -20px rgba(0, 0, 0, 0.55);
   }
 
   .video-grid {
@@ -165,11 +219,22 @@ body {
   }
 
   .spinner {
-    @apply flex min-h-[160px] items-center justify-center rounded-[18px] border border-dashed border-border bg-bg-2 px-4 py-8 text-sm text-text-2;
+    @apply flex min-h-[160px] flex-col items-center justify-center gap-3 px-4 py-8 text-[12px] text-text-2;
+  }
+  .spinner::before {
+    content: "";
+    @apply h-7 w-7 animate-spin rounded-full border-2 border-text-2/25 border-t-accent;
+  }
+  .spinner-sm {
+    @apply inline-flex items-center justify-center gap-2 py-4 text-[12px] text-text-2;
+  }
+  .spinner-sm::before {
+    content: "";
+    @apply h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-text-2/25 border-t-accent;
   }
 
   .error-box {
-    @apply rounded-[18px] border border-red-500 bg-red-500 px-4 py-3 text-sm text-red-200;
+    @apply rounded-panel border border-red-500 bg-red-500 px-4 py-3 text-sm text-red-200;
     background-color: rgba(239, 68, 68, 0.12);
     border-color: rgba(239, 68, 68, 0.26);
   }
@@ -179,7 +244,7 @@ body {
   }
 
   .empty-state {
-    @apply rounded-[18px] border border-dashed border-border bg-bg-2 px-5 py-8 text-center;
+    @apply rounded-panel border border-dashed border-border bg-bg-2 px-5 py-8 text-center;
   }
 
   .nav-chip {
@@ -187,11 +252,12 @@ body {
   }
 
   .nav-chip-active {
-    @apply border-transparent bg-accent text-white;
+    @apply border-transparent bg-accent text-on-accent;
+    box-shadow: 0 4px 14px -5px rgb(var(--color-accent) / 0.5);
   }
 
   .control-strip {
-    @apply flex flex-wrap items-center gap-2 rounded-[18px] border border-border bg-bg-2 p-3;
+    @apply flex flex-wrap items-center gap-2 rounded-panel border border-border bg-bg-2 p-3;
   }
 }
 
@@ -300,8 +366,10 @@ input[type='range'].seek-bar.seek-bar-transport-chrome::-webkit-slider-runnable-
     to right,
     rgb(var(--color-accent)) 0%,
     rgb(var(--color-accent)) var(--progress, 0%),
-    rgba(255, 255, 255, 0.2) var(--progress, 0%),
-    rgba(255, 255, 255, 0.2) 100%
+    rgba(255, 255, 255, 0.32) var(--progress, 0%),
+    rgba(255, 255, 255, 0.32) var(--buffered, var(--progress, 0%)),
+    rgba(255, 255, 255, 0.16) var(--buffered, var(--progress, 0%)),
+    rgba(255, 255, 255, 0.16) 100%
   );
   transition: height 0.12s ease;
 }
@@ -318,7 +386,7 @@ input[type='range'].seek-bar.seek-bar-transport-chrome::-webkit-slider-thumb {
   border-radius: 50%;
   background: rgb(var(--color-accent));
   cursor: pointer;
-  box-shadow: 0 0 0 2px rgba(255, 92, 98, 0.2);
+  box-shadow: 0 0 0 2px rgb(var(--color-accent) / 0.2);
 }
 
 .player-wrap:hover input[type='range'].seek-bar.seek-bar-transport-chrome::-webkit-slider-thumb {
@@ -351,7 +419,7 @@ input[type='range'].seek-bar.seek-bar-transport-chrome::-moz-range-thumb {
   background: rgb(var(--color-accent));
   border: none;
   cursor: pointer;
-  box-shadow: 0 0 0 2px rgba(255, 92, 98, 0.2);
+  box-shadow: 0 0 0 2px rgb(var(--color-accent) / 0.2);
 }
 
 input[type='range'].seek-bar::-webkit-slider-runnable-track {
@@ -361,8 +429,10 @@ input[type='range'].seek-bar::-webkit-slider-runnable-track {
     to right,
     rgb(var(--color-accent)) 0%,
     rgb(var(--color-accent)) var(--progress, 0%),
-    rgba(255, 255, 255, 0.18) var(--progress, 0%),
-    rgba(255, 255, 255, 0.18) 100%
+    rgba(255, 255, 255, 0.32) var(--progress, 0%),
+    rgba(255, 255, 255, 0.32) var(--buffered, var(--progress, 0%)),
+    rgba(255, 255, 255, 0.16) var(--buffered, var(--progress, 0%)),
+    rgba(255, 255, 255, 0.16) 100%
   );
   transition: height 0.12s ease;
 }
@@ -379,7 +449,7 @@ input[type='range'].seek-bar::-webkit-slider-thumb {
   border-radius: 50%;
   background: rgb(var(--color-accent));
   cursor: pointer;
-  box-shadow: 0 0 0 4px rgba(255, 92, 98, 0.15);
+  box-shadow: 0 0 0 4px rgb(var(--color-accent) / 0.15);
 }
 
 .player-wrap:hover input[type='range'].seek-bar:not(.seek-bar-music-dock)::-webkit-slider-thumb {
@@ -407,7 +477,7 @@ input[type='range'].seek-bar::-moz-range-thumb {
   background: rgb(var(--color-accent));
   border: none;
   cursor: pointer;
-  box-shadow: 0 0 0 4px rgba(255, 92, 98, 0.15);
+  box-shadow: 0 0 0 4px rgb(var(--color-accent) / 0.15);
 }
 
 /* Bottom music dock: thin neutral track, white playhead (Spotify-like) */
@@ -500,7 +570,7 @@ input[type='range'].vol-slider::-webkit-slider-thumb {
   border-radius: 50%;
   background: rgb(var(--color-accent));
   cursor: pointer;
-  box-shadow: 0 0 0 4px rgba(255, 92, 98, 0.16);
+  box-shadow: 0 0 0 4px rgb(var(--color-accent) / 0.16);
 }
 
 input[type='range'].vol-slider::-moz-range-thumb {
@@ -510,7 +580,7 @@ input[type='range'].vol-slider::-moz-range-thumb {
   background: rgb(var(--color-accent));
   border: none;
   cursor: pointer;
-  box-shadow: 0 0 0 4px rgba(255, 92, 98, 0.16);
+  box-shadow: 0 0 0 4px rgb(var(--color-accent) / 0.16);
 }
 
 input[type='range'].vol-slider.vol-slider-dock {
@@ -635,6 +705,14 @@ input[type='range'].vol-slider.vol-slider-mini-vertical {
   width: 25%;
 }
 
+@keyframes slide-down-in {
+  from { opacity: 0; transform: translateY(-6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.animate-slide-down {
+  animation: slide-down-in 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   ::view-transition-group(player-shell),
   ::view-transition-old(player-shell),
@@ -643,4 +721,21 @@ input[type='range'].vol-slider.vol-slider-mini-vertical {
   .player-shell-full {
     animation: none !important;
   }
+}
+
+
+/* --- Cheap polish animations (transform/opacity only; GPU-friendly) --- */
+@keyframes fade-in { from { opacity: 0 } to { opacity: 1 } }
+@keyframes fade-in-up { from { opacity: 0; transform: translateY(6px) } to { opacity: 1; transform: none } }
+@keyframes pop-in { from { opacity: 0; transform: scale(0.96) translateY(2px) } to { opacity: 1; transform: none } }
+@keyframes drawer-in { from { transform: translateX(-100%) } to { transform: translateX(0) } }
+
+.fade-in { animation: fade-in 0.2s ease both }
+.fade-in-up { animation: fade-in-up 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) both }
+.pop-in { animation: pop-in 0.16s cubic-bezier(0.2, 0.8, 0.2, 1) both; transform-origin: bottom center }
+.drawer-in { animation: drawer-in 0.26s cubic-bezier(0.2, 0.8, 0.2, 1) both }
+
+@media (prefers-reduced-motion: reduce) {
+  .fade-in, .fade-in-up, .pop-in, .drawer-in, .shell-reveal { animation: none !important }
+  *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0.01ms !important }
 }

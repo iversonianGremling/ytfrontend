@@ -5,12 +5,15 @@ import type { InvidiousVideo, QueueItem, Storyboard } from '../types'
 import { fetchStoryboard as fetchSb, sbFrame } from '../lib/storyboard'
 import CategoryToggle from './CategoryToggle'
 import { useCategoryPanel } from '../stores/categoryPanel'
+import { unlockAutoplay } from './Player'
 
 interface VideoCardProps {
   video: InvidiousVideo
   onPlay?: () => void
   meta?: ReactNode
   actions?: ReactNode
+  /** When set, fully replaces the built-in Queue/Next + actions row (new overflow-menu model). */
+  actionBar?: ReactNode
   actionStyle?: 'default' | 'icon'
   metaSecondary?: 'duration' | 'published'
   /** Client-only “already watched” mark (e.g. feed dislike menu); shows a small thumbnail badge when visible. */
@@ -85,7 +88,7 @@ interface FrameState {
   sbH: number
 }
 
-function QueueIcon({ large = false }: { large?: boolean }) {
+export function QueueIcon({ large = false }: { large?: boolean }) {
   return (
     <svg viewBox="0 0 16 16" className={large ? 'h-[14px] w-[14px]' : 'h-3.5 w-3.5'} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M2.5 4h7" />
@@ -97,7 +100,7 @@ function QueueIcon({ large = false }: { large?: boolean }) {
   )
 }
 
-function NextIcon({ large = false }: { large?: boolean }) {
+export function NextIcon({ large = false }: { large?: boolean }) {
   return (
     <svg viewBox="0 0 16 16" className={large ? 'h-[14px] w-[14px]' : 'h-3.5 w-3.5'} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="m3.5 4 5 4-5 4z" fill="currentColor" stroke="none" />
@@ -112,6 +115,7 @@ export default function VideoCard({
   onPlay,
   meta,
   actions,
+  actionBar,
   actionStyle = 'default',
   metaSecondary = 'duration',
   markedWatchedLocally = false,
@@ -175,6 +179,7 @@ export default function VideoCard({
 
   function handleClick(e: MouseEvent) {
     if (e.ctrlKey || e.metaKey) return
+    unlockAutoplay()
     if (onPlay) {
       e.preventDefault()
       onPlay()
@@ -182,10 +187,10 @@ export default function VideoCard({
   }
 
   return (
-    <article className="group flex flex-col gap-2 rounded-[18px] border border-border/80 bg-bg-2 p-2 transition-colors duration-200 hover:border-accent/25">
+    <article className="group flex flex-col gap-2 rounded-panel border border-border/80 bg-bg-2 p-2 fade-in-up shadow-[0_1px_2px_rgba(0,0,0,0.3)] transition-[color,background-color,border-color,transform,box-shadow] duration-200 hover:-translate-y-0.5 hover:border-accent/30 hover:shadow-[0_12px_30px_-12px_rgba(0,0,0,0.6)]">
       <Link to={`/watch?v=${video.videoId}`} onClick={handleClick} className="block">
         <div
-          className="relative aspect-video overflow-hidden rounded-[14px] bg-bg-3"
+          className="relative aspect-video overflow-hidden rounded-panel bg-bg-3"
           onMouseEnter={onMouseEnter}
           onMouseLeave={stopCycle}
         >
@@ -286,6 +291,9 @@ export default function VideoCard({
           </div>
         </div>
 
+        {actionBar ? (
+          <div className="flex w-full min-w-0 items-center gap-1.5">{actionBar}</div>
+        ) : (
         <div className="flex w-full min-w-0 flex-nowrap items-center justify-between gap-0 overflow-x-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <button
             type="button"
@@ -309,6 +317,7 @@ export default function VideoCard({
           </button>
           {actions}
         </div>
+        )}
       </div>
     </article>
   )

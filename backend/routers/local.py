@@ -131,6 +131,64 @@ async def subscription_feed(
     return await get_subscription_feed(limit=limit, offset=offset, music_labeled_only=music_labeled_only)
 
 
+@router.get("/subscriptions/recent-uploads")
+async def subscription_recent_uploads(
+    limit: int = Query(36),
+    offset: int = Query(0),
+):
+    """Return all recently fetched subscription videos sorted chronologically, no scoring."""
+    from services.subscription_rss import _load_channel_meta
+    import time, json
+
+    def _run():
+        subscriptions = get_subscriptions()
+        if not subscriptions:
+            return {"videos": [], "total": 0, "limit": limit, "offset": offset, "has_more": False}
+
+        channel_meta = _load_channel_meta()
+        now = time.time()
+        max_age_seconds = 45 * 86400
+        seen: set[str] = set()
+        videos: list[dict] = []
+
+        for sub in subscriptions:
+            channel_id = sub["channel_id"]
+            meta = channel_meta.get(channel_id, {})
+            recent = list(meta.get("recent_videos") or [])
+            for raw in recent:
+                video_id = str(raw.get("video_id") or raw.get("videoId") or "").strip()
+                if not video_id or video_id in seen:
+                    continue
+                published = int(raw.get("published") or 0)
+                if published and (now - published) > max_age_seconds:
+                    continue
+                seen.add(video_id)
+                thumb = raw.get("thumbnail") or f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
+                videos.append({
+                    "videoId": video_id,
+                    "title": raw.get("title") or video_id,
+                    "author": meta.get("channel_name") or sub["channel_name"],
+                    "authorId": channel_id,
+                    "lengthSeconds": int(raw.get("length_seconds") or raw.get("lengthSeconds") or 0) or None,
+                    "viewCount": int(raw.get("view_count") or raw.get("viewCount") or 0) or None,
+                    "published": published or None,
+                    "videoThumbnails": [{"url": thumb}],
+                })
+
+        videos.sort(key=lambda v: v.get("published") or 0, reverse=True)
+        safe_limit = max(1, min(limit, 100))
+        safe_offset = max(0, offset)
+        return {
+            "videos": videos[safe_offset:safe_offset + safe_limit],
+            "total": len(videos),
+            "limit": safe_limit,
+            "offset": safe_offset,
+            "has_more": safe_offset + safe_limit < len(videos),
+        }
+
+    return await run_in_threadpool(_run)
+
+
 # --- Channel browse / stats ---
 
 import math
@@ -215,7 +273,64 @@ def _extract_themes(videos: list, top_n: int = 6) -> list:
     return [w for w, c in counter.most_common(top_n * 2) if c >= 2][:top_n]
 
 
+def _build_recent_videos(videos: list) -> list:
+    recent = []
+    for v in videos[:20]:
+        vt = v.get("videoThumbnails") or []
+        thumb = vt[0]["url"] if vt else None
+        if thumb and thumb.startswith("/"):
+            from services.invidious_client import INVIDIOUS_URL as _INV_URL
+            thumb = _INV_URL + thumb
+        recent.append({
+            "video_id": v.get("videoId"),
+            "title": v.get("title"),
+            "thumbnail": thumb,
+            "published": v.get("published"),
+            "view_count": v.get("viewCount"),
+            "length_seconds": v.get("lengthSeconds"),
+        })
+    return recent
+
+
+async def _refresh_channel_rss(channel_id: str, channel_name: str) -> bool:
+    """Lightweight RSS-only refresh — no Invidious calls. Used by the background worker.
+
+    Returns True if channel_stats were saved, False if RSS failed.
+    """
+    _log = logging.getLogger(__name__)
+    try:
+        rss_data = await fetch_channel_videos_rss(channel_id, channel_name)
+        if not rss_data:
+            _log.debug("RSS refresh: no data for %s", channel_id)
+            return False
+
+        videos = rss_data.get("videos") or []
+        resolved_name = rss_data.get("channel_name") or channel_name
+        thumbnail = rss_data.get("thumbnail")
+
+        pattern_info = _analyze_upload_pattern(videos)
+        themes = _extract_themes(videos)
+
+        save_channel_stats(
+            channel_id=channel_id,
+            channel_name=resolved_name,
+            thumbnail=thumbnail,
+            sub_count=None,
+            video_count=len(videos),
+            last_upload_at=pattern_info.get("last_upload_at"),
+            avg_interval_days=pattern_info.get("avg_interval_days"),
+            pattern=pattern_info.get("pattern"),
+            themes=themes,
+            recent_videos=_build_recent_videos(videos),
+        )
+        return True
+    except Exception as exc:
+        logging.getLogger(__name__).warning("RSS refresh failed for %s: %s", channel_id, exc)
+        return False
+
+
 async def _refresh_one_channel(channel_id: str, channel_name: str):
+    """Full refresh: RSS + Invidious enrichment (sub counts, view counts, lengths). Used by autoscan."""
     try:
         info, vids_resp, rss = await asyncio.gather(
             api_get(f"/channels/{channel_id}", timeout=15),
@@ -232,9 +347,8 @@ async def _refresh_one_channel(channel_id: str, channel_name: str):
         if inv_info is not None and not videos:
             videos = list(inv_info.get("latestVideos") or [])
 
-        # Always fetch RSS in parallel; prefer whichever source has the freshest videos.
         rss_videos = (rss_data.get("videos") or []) if rss_data else []
-        if rss_videos:
+        if rss_data is not None:
             if inv_info is None:
                 inv_info = {
                     "author": rss_data["channel_name"],
@@ -243,16 +357,16 @@ async def _refresh_one_channel(channel_id: str, channel_name: str):
                     "videoCount": len(rss_videos),
                 }
                 videos = rss_videos
-            else:
+            elif rss_videos:
                 inv_newest = max((v.get("published") or 0 for v in videos), default=0) if videos else 0
                 rss_newest = max((v.get("published") or 0 for v in rss_videos), default=0)
                 if not videos or rss_newest > inv_newest:
                     videos = rss_videos
 
         if inv_info is None:
+            # Invidious totally down and RSS also failed — nothing to save.
             return
 
-        # Thumbnail: pick the largest author thumbnail
         thumbs = inv_info.get("authorThumbnails", [])
         thumbnail = thumbs[-1]["url"] if thumbs else None
         if thumbnail and thumbnail.startswith("/"):
@@ -266,22 +380,6 @@ async def _refresh_one_channel(channel_id: str, channel_name: str):
         pattern_info = _analyze_upload_pattern(videos)
         themes = _extract_themes(videos)
 
-        recent = []
-        for v in videos[:20]:
-            vt = v.get("videoThumbnails") or []
-            thumb = vt[0]["url"] if vt else None
-            if thumb and thumb.startswith("/"):
-                from services.invidious_client import INVIDIOUS_URL as INV_URL2
-                thumb = INV_URL2 + thumb
-            recent.append({
-                "video_id": v.get("videoId"),
-                "title": v.get("title"),
-                "thumbnail": thumb,
-                "published": v.get("published"),
-                "view_count": v.get("viewCount"),
-                "length_seconds": v.get("lengthSeconds"),
-            })
-
         save_channel_stats(
             channel_id=channel_id,
             channel_name=inv_info.get("author", channel_name),
@@ -292,7 +390,7 @@ async def _refresh_one_channel(channel_id: str, channel_name: str):
             avg_interval_days=pattern_info.get("avg_interval_days"),
             pattern=pattern_info.get("pattern"),
             themes=themes,
-            recent_videos=recent,
+            recent_videos=_build_recent_videos(videos),
         )
     except Exception as exc:
         logging.getLogger(__name__).warning(f"channel stats refresh failed for {channel_id}: {exc}")
@@ -325,6 +423,66 @@ async def refresh_stats_batch(batch: int = Query(10)):
     await asyncio.gather(*[_refresh_one_channel(ch["channel_id"], ch["channel_name"]) for ch in stale])
     invalidate_subscription_feed_cache()
     return {"ok": True, "refreshed": len(stale), "remaining": max(0, len(get_stale_channel_ids(48)) )}
+
+
+# --- RSS scan (bulk RSS refresh for all channels) ---
+
+_rss_scan_state: dict = {
+    "running": False,
+    "total": 0,
+    "done": 0,
+    "ok": 0,
+    "failed": 0,
+}
+_rss_scan_task = None
+
+RSS_SCAN_CONCURRENT = 20  # channels fetched in parallel within each batch
+
+
+async def _run_rss_scan():
+    global _rss_scan_state
+    _log = logging.getLogger(__name__)
+    subs = get_subscriptions()
+    _rss_scan_state.update({"total": len(subs), "done": 0, "ok": 0, "failed": 0})
+
+    for i in range(0, len(subs), RSS_SCAN_CONCURRENT):
+        if not _rss_scan_state["running"]:
+            break
+        chunk = subs[i: i + RSS_SCAN_CONCURRENT]
+        results = await asyncio.gather(*[
+            _refresh_channel_rss(ch["channel_id"], ch["channel_name"]) for ch in chunk
+        ])
+        _rss_scan_state["done"] += len(chunk)
+        _rss_scan_state["ok"] += sum(1 for r in results if r)
+        _rss_scan_state["failed"] += sum(1 for r in results if not r)
+
+    invalidate_subscription_feed_cache()
+    _log.info(
+        "RSS scan complete: %d/%d channels updated",
+        _rss_scan_state["ok"], _rss_scan_state["total"],
+    )
+    _rss_scan_state["running"] = False
+
+
+@router.post("/subscriptions/rss-scan/start")
+async def rss_scan_start():
+    global _rss_scan_task, _rss_scan_state
+    if _rss_scan_state["running"]:
+        return {"ok": False, "reason": "Already running"}
+    _rss_scan_state["running"] = True
+    _rss_scan_task = asyncio.create_task(_run_rss_scan())
+    return {"ok": True, "total": len(get_subscriptions())}
+
+
+@router.post("/subscriptions/rss-scan/stop")
+async def rss_scan_stop():
+    _rss_scan_state["running"] = False
+    return {"ok": True}
+
+
+@router.get("/subscriptions/rss-scan/status")
+async def rss_scan_status():
+    return dict(_rss_scan_state)
 
 
 @router.post("/subscriptions/{channel_id}/refresh-stats")
@@ -433,12 +591,15 @@ async def autoscan_stop():
 
 
 async def subscription_stats_background_worker() -> None:
-    """Refresh a batch of stale subscribed channels on an interval (Invidious + YouTube RSS fallback).
+    """Refresh stale subscribed channels via RSS on a tight interval.
+
+    Uses RSS-only refresh (fast, no Invidious dependency). Each tick processes a batch
+    of the stalest channels concurrently, then sleeps before the next batch.
 
     Controlled with env:
     - SUBSCRIPTION_STATS_REFRESH_ENABLED (default 1): set 0/false to disable
-    - SUBSCRIPTION_STATS_REFRESH_INTERVAL_SEC (default 300): seconds between ticks (~5 min)
-    - SUBSCRIPTION_STATS_REFRESH_BATCH (default 8): channels per tick
+    - SUBSCRIPTION_STATS_REFRESH_INTERVAL_SEC (default 60): seconds between ticks
+    - SUBSCRIPTION_STATS_REFRESH_BATCH (default 30): channels per tick
     - SUBSCRIPTION_STATS_STALE_HOURS (default 6): treat channel_stats older than this as stale
     """
     import os
@@ -448,32 +609,38 @@ async def subscription_stats_background_worker() -> None:
         _log.info("subscription stats background refresh disabled (SUBSCRIPTION_STATS_REFRESH_ENABLED)")
         return
 
-    interval = float(os.getenv("SUBSCRIPTION_STATS_REFRESH_INTERVAL_SEC", "300"))
-    batch = max(1, int(os.getenv("SUBSCRIPTION_STATS_REFRESH_BATCH", "8")))
+    interval = float(os.getenv("SUBSCRIPTION_STATS_REFRESH_INTERVAL_SEC", "60"))
+    batch = max(1, int(os.getenv("SUBSCRIPTION_STATS_REFRESH_BATCH", "30")))
     stale_hours = max(1, int(os.getenv("SUBSCRIPTION_STATS_STALE_HOURS", "6")))
     _log.info(
-        "subscription stats background refresh: every %.0fs, batch=%s, stale>%sh",
+        "subscription stats background refresh: every %.0fs, batch=%s, stale>%sh (RSS-only)",
         interval,
         batch,
         stale_hours,
     )
 
-    await asyncio.sleep(90.0)
+    await asyncio.sleep(30.0)
 
     while True:
         try:
             stale = get_stale_channel_ids(max_age_hours=stale_hours)[:batch]
             if stale:
-                await asyncio.gather(*[
-                    _refresh_one_channel(ch["channel_id"], ch["channel_name"]) for ch in stale
+                results = await asyncio.gather(*[
+                    _refresh_channel_rss(ch["channel_id"], ch["channel_name"]) for ch in stale
                 ])
+                saved = sum(1 for r in results if r)
                 invalidate_subscription_feed_cache()
-                _log.info("subscription stats refresh: updated %s channel(s)", len(stale))
+                _log.info(
+                    "subscription stats refresh: %d/%d channel(s) updated via RSS",
+                    saved, len(stale),
+                )
+            else:
+                _log.debug("subscription stats refresh: all channels fresh")
         except asyncio.CancelledError:
             raise
         except Exception:
             _log.exception("subscription stats background refresh tick failed")
-        await asyncio.sleep(max(60.0, interval))
+        await asyncio.sleep(max(10.0, interval))
 
 
 # --- Google Takeout imports ---

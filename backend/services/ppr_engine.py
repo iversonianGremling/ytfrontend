@@ -4,7 +4,9 @@ from services.database import get_db
 
 # Weight for a video that was merely watched (no rating, not in a playlist).
 # Intentionally tiny — passive watch history should not compete with explicit signals.
-WATCH_BASE = 0.01
+# Lowered 0.01 → 0.004 (2026-06-06) to further reduce the pull of passively-watched,
+# unrated videos on recommendations.
+WATCH_BASE = 0.004
 
 # Weight added for explicit playlist membership (deliberate curation).
 PLAYLIST_BASE = 3.0

@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api } from '../lib/api'
 import { useQueueStore } from '../stores/queue'
 import VideoCard from '../components/VideoCard'
+import CardActions from '../components/CardActions'
 import type { ExploreResult, Playlist, Subscription } from '../types'
 
 type SubscriptionItem = Subscription
@@ -86,7 +87,7 @@ function SeedPicker({ seeds, onChange }: { seeds: MixSeed[]; onChange: (next: Mi
   return (
     <div className="flex flex-col gap-3">
       <input
-        className="w-full rounded-[10px] border border-border bg-bg-2 px-3 py-2 text-[13px] outline-none placeholder:text-text-2 focus:border-accent/40"
+        className="w-full rounded-card border border-border bg-bg-2 px-3 py-2 text-[13px] outline-none placeholder:text-text-2 focus:border-accent/40"
         placeholder="Search playlists or channels…"
         value={query}
         onChange={(e) => setQuery(e.target.value)}
@@ -122,7 +123,7 @@ function SeedPicker({ seeds, onChange }: { seeds: MixSeed[]; onChange: (next: Mi
                   <button
                     key={p.id}
                     type="button"
-                    className={`w-full flex items-center gap-2 rounded-[8px] px-2 py-1.5 text-left text-[12px] transition-colors ${active ? 'bg-accent/15 text-accent' : 'hover:bg-bg-3 text-text'}`}
+                    className={`w-full flex items-center gap-2 rounded-control px-2 py-1.5 text-left text-[12px] transition-colors ${active ? 'bg-accent/15 text-accent' : 'hover:bg-bg-3 text-text'}`}
                     onClick={() => toggle({ type: 'playlist', id: String(p.id), name: p.title })}
                   >
                     <span className={`h-3.5 w-3.5 flex-shrink-0 rounded-full border ${active ? 'border-accent bg-accent' : 'border-border'}`} />
@@ -145,11 +146,11 @@ function SeedPicker({ seeds, onChange }: { seeds: MixSeed[]; onChange: (next: Mi
                   <button
                     key={id}
                     type="button"
-                    className={`w-full flex items-center gap-2 rounded-[8px] px-2 py-1.5 text-left text-[12px] transition-colors ${active ? 'bg-accent/15 text-accent' : 'hover:bg-bg-3 text-text'}`}
+                    className={`w-full flex items-center gap-2 rounded-control px-2 py-1.5 text-left text-[12px] transition-colors ${active ? 'bg-accent/15 text-accent' : 'hover:bg-bg-3 text-text'}`}
                     onClick={() => toggle({ type: 'channel', id, name })}
                   >
                     {c.thumbnail ? (
-                      <img src={c.thumbnail} className="h-5 w-5 flex-shrink-0 rounded-full object-cover" alt="" />
+                      <img src={c.thumbnail} className="h-5 w-5 flex-shrink-0 rounded-full object-cover" alt="" loading="lazy" />
                     ) : (
                       <span className={`h-3.5 w-3.5 flex-shrink-0 rounded-full border ${active ? 'border-accent bg-accent' : 'border-border'}`} />
                     )}
@@ -192,7 +193,7 @@ function MixDialog({ existing, onSave, onClose }: {
 
   return (
     <div className="fixed inset-0 z-[300] flex items-center justify-center bg-black/60 backdrop-blur-sm">
-      <div className="w-full max-w-md mx-4 rounded-[20px] border border-border bg-[rgba(8,12,22,0.98)] p-5 shadow-[0_24px_60px_rgba(0,0,0,0.5)]">
+      <div className="w-full max-w-md mx-4 rounded-sheet border border-border bg-bg-2/98 p-5 shadow-[0_24px_60px_rgba(0,0,0,0.5)]">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-[15px] font-semibold text-text">{existing ? 'Edit mix' : 'New mix'}</h2>
           <button type="button" className="border-0 bg-transparent p-1 text-text-2 hover:text-text" onClick={onClose}>×</button>
@@ -202,7 +203,7 @@ function MixDialog({ existing, onSave, onClose }: {
           <label className="mb-1.5 block text-[11px] uppercase tracking-[0.16em] text-text-2">Name</label>
           <input
             autoFocus
-            className="w-full rounded-[10px] border border-border bg-bg-2 px-3 py-2 text-[13px] outline-none placeholder:text-text-2 focus:border-accent/40"
+            className="w-full rounded-card border border-border bg-bg-2 px-3 py-2 text-[13px] outline-none placeholder:text-text-2 focus:border-accent/40"
             placeholder="e.g. Weekend chill, Metal focus…"
             value={name}
             onChange={(e) => setName(e.target.value)}
@@ -219,7 +220,7 @@ function MixDialog({ existing, onSave, onClose }: {
           <button type="button" className="secondary px-4 py-2 text-[12px]" onClick={onClose}>Cancel</button>
           <button
             type="button"
-            className="rounded-full bg-accent px-4 py-2 text-[12px] font-medium text-white hover:opacity-90 disabled:opacity-50"
+            className="rounded-full bg-accent px-4 py-2 text-[12px] font-medium text-on-accent hover:opacity-90 disabled:opacity-50"
             disabled={!name.trim()}
             onClick={handleSave}
           >
@@ -237,8 +238,8 @@ function MixCard({ mix, onEdit, onDelete }: { mix: Mix; onEdit: () => void; onDe
   const navigate = useNavigate()
   return (
     <div
-      className="group flex cursor-pointer flex-col gap-2 rounded-[18px] border border-border bg-bg-2/80 p-4 transition-colors hover:border-accent/30"
-      onClick={() => navigate(`/mixes/${mix.id}`)}
+      className="group flex cursor-pointer flex-col gap-2 rounded-panel border border-border bg-bg-2/80 p-4 transition-colors hover:border-accent/30"
+      onClick={() => navigate(`/music/mixes/${mix.id}`)}
     >
       <div className="flex items-start justify-between gap-2">
         <div>
@@ -319,7 +320,7 @@ export function MixesListPage() {
         </div>
         <button
           type="button"
-          className="rounded-full bg-accent px-4 py-2 text-[12px] font-medium text-white hover:opacity-90"
+          className="rounded-full bg-accent px-4 py-2 text-[12px] font-medium text-on-accent hover:opacity-90"
           onClick={() => setShowCreate(true)}
         >
           + New mix
@@ -327,12 +328,12 @@ export function MixesListPage() {
       </div>
 
       {mixes.length === 0 ? (
-        <div className="flex flex-col items-center gap-3 rounded-[20px] border border-dashed border-border py-16 text-center">
+        <div className="flex flex-col items-center gap-3 rounded-sheet border border-dashed border-border py-16 text-center">
           <p className="text-[14px] font-medium text-text">No mixes yet</p>
           <p className="max-w-sm text-[12px] text-text-2">Create a mix by selecting playlists or channels as seeds. Each mix generates a fresh set of recommendations via explore.</p>
           <button
             type="button"
-            className="mt-2 rounded-full bg-accent px-5 py-2.5 text-[13px] font-medium text-white hover:opacity-90"
+            className="mt-2 rounded-full bg-accent px-5 py-2.5 text-[13px] font-medium text-on-accent hover:opacity-90"
             onClick={() => setShowCreate(true)}
           >
             Create your first mix
@@ -419,7 +420,7 @@ export default function MixDetailPage() {
   if (!mix) {
     return (
       <div className="page-container">
-        <Link to="/mixes" className="text-[12px] text-text-2 hover:text-text">← Back to Mixes</Link>
+        <Link to="/music/mixes" className="text-[12px] text-text-2 hover:text-text">← Back to Mixes</Link>
         <p className="mt-4 text-[13px] text-text-2">Mix not found.</p>
       </div>
     )
@@ -433,7 +434,7 @@ export default function MixDetailPage() {
 
       <div className="mb-4 flex items-start justify-between gap-3">
         <div>
-          <Link to="/mixes" className="text-[11px] text-text-2 hover:text-text">← Mixes</Link>
+          <Link to="/music/mixes" className="text-[11px] text-text-2 hover:text-text">← Mixes</Link>
           <h1 className="mt-1 text-[1.1rem] font-semibold tracking-[-0.02em] text-text">{mix.name}</h1>
           <div className="mt-1 flex flex-wrap gap-1">
             {mix.seeds.map((s) => (
@@ -462,7 +463,7 @@ export default function MixDetailPage() {
           )}
           <button
             type="button"
-            className="rounded-full bg-accent px-4 py-1.5 text-[11px] font-medium text-white hover:opacity-90 disabled:opacity-50"
+            className="rounded-full bg-accent px-4 py-1.5 text-[11px] font-medium text-on-accent hover:opacity-90 disabled:opacity-50"
             disabled={loading || !mix.seeds.length}
             onClick={() => generate(mix)}
           >
@@ -494,6 +495,7 @@ export default function MixDetailPage() {
                   lengthSeconds: r.duration,
                   videoThumbnails: r.thumbnail ? [{ url: r.thumbnail, quality: 'high' }] : [],
                 }}
+                actionBar={<CardActions video={{ videoId: r.video_id, title: r.title, thumbnail: r.thumbnail ?? undefined, duration: r.duration ?? undefined, author: r.author ?? undefined, authorId: r.author_id ?? undefined }} />}
               />
             ))}
           </div>

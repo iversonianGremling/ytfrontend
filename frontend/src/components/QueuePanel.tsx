@@ -136,7 +136,7 @@ export default function QueuePanel({ onSelectVideo }: QueuePanelProps) {
               <button
                 key={`${item.videoId}-${i}`}
                 type="button"
-                className={`group relative flex items-center gap-3 rounded-[18px] border px-3 py-3 text-left ${
+                className={`group relative flex items-center justify-start gap-3 rounded-panel border px-3 py-3 text-left ${
                   i === queueIndex
                     ? 'border-accent/35 bg-accent/12'
                     : 'border-border/70 bg-bg-2/70 hover:border-accent/20'
@@ -151,10 +151,10 @@ export default function QueuePanel({ onSelectVideo }: QueuePanelProps) {
                     src={item.thumbnail}
                     alt=""
                     loading="lazy"
-                    className="h-[42px] w-[74px] flex-shrink-0 rounded-[12px] object-cover"
+                    className="h-[42px] w-[74px] flex-shrink-0 rounded-card object-cover"
                   />
                 ) : (
-                  <div className="flex h-[42px] w-[74px] flex-shrink-0 items-center justify-center rounded-[12px] bg-bg-3 text-lg text-text-2">
+                  <div className="flex h-[42px] w-[74px] flex-shrink-0 items-center justify-center rounded-card bg-bg-3 text-lg text-text-2">
                     ▶
                   </div>
                 )}

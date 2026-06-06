@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import AlbumStarRating from '../components/AlbumStarRating'
 import MusicTagAssignModal from '../components/MusicTagAssignModal'
 import { EmptyState } from '../components/PageChrome'
 import { api } from '../lib/api'
@@ -9,9 +10,12 @@ import {
   musicAlbumPath,
   musicArtistPath,
 } from '../lib/musicNavigation'
-import { virtualStartForTrack } from '../lib/albumVirtualTracks'
-import { BANDCAMP_DIRECT_VIDEO_ID, usePlayerStore } from '../stores/player'
-import type { FollowedArtist, InvidiousVideo, MusicAlbumDetailResponse, MusicAlbumGroup, MusicAlbumTrack } from '../types'
+import { buildVirtualTrackMarkers, orderedAlbumTracks, virtualStartForTrack } from '../lib/albumVirtualTracks'
+import { usePlayerStore } from '../stores/player'
+import { useQueueStore } from '../stores/queue'
+import type { FollowedArtist, InvidiousVideo, MusicAlbumDetailResponse, MusicAlbumGroup, MusicAlbumTrack, QueueItem, QueueSource } from '../types'
+
+type AlbumPlayMode = 'songs' | 'fullAlbum' | 'bandcamp' | 'playlist'
 
 /** Rating at or above this auto-follows the artist when not already following (best-effort). */
 const AUTO_FOLLOW_THRESHOLD = 8
@@ -143,7 +147,7 @@ function MoreAlbumCard({
           {album.track_count ? <span className="before:mx-1.5 before:content-['·']">{album.track_count} tr</span> : null}
         </p>
         <div className="mt-1.5" onClick={(e) => e.stopPropagation()}>
-          <StarRating
+          <AlbumStarRating
             rating={album.rating ?? null}
             loading={ratingBusy}
             onChange={(value) => onRate(album, value)}
@@ -185,7 +189,7 @@ function AlbumScroller({
       el.removeEventListener('scroll', checkScroll)
       ro.disconnect()
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+   
   }, [albums])
 
   function nudge(dir: 'left' | 'right') {
@@ -244,84 +248,6 @@ function albumSourceForRating(kind: MusicAlbumGroup['primary_target_kind']): str
   return 'youtube_playlist'
 }
 
-const STAR_PATH = 'M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z'
-
-function StarRating({
-  rating,
-  loading,
-  onChange,
-}: {
-  rating: number | null
-  loading?: boolean
-  onChange: (value: number) => void
-}) {
-  const uid = useId()
-  const [hovered, setHovered] = useState<number | null>(null)
-  const display = hovered ?? rating ?? 0
-
-  return (
-    <div className="flex items-center" onMouseLeave={() => setHovered(null)}>
-      {[1, 2, 3, 4, 5].map((star) => {
-        const halfVal = star * 2 - 1
-        const fullVal = star * 2
-        const clipId = `${uid}-s${star}`
-        const fillPx = display >= fullVal ? 24 : display >= halfVal ? 12 : 0
-
-        return (
-          <div
-            key={star}
-            className="relative h-9 w-9 cursor-pointer"
-            onMouseMove={(e) => {
-              if (loading) return
-              const { left, width } = e.currentTarget.getBoundingClientRect()
-              setHovered((e.clientX - left) / width < 0.5 ? halfVal : fullVal)
-            }}
-          >
-            <svg viewBox="0 0 24 24" className="pointer-events-none h-full w-full text-amber-400" aria-hidden="true">
-              <defs>
-                <clipPath id={clipId}>
-                  <rect x="0" y="0" width={fillPx} height="24" />
-                </clipPath>
-              </defs>
-              {/* dim outline */}
-              <path d={STAR_PATH} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" opacity="0.22" />
-              {/* filled portion */}
-              {fillPx > 0 && (
-                <path d={STAR_PATH} fill="currentColor" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" clipPath={`url(#${clipId})`} />
-              )}
-            </svg>
-            <button
-              type="button"
-              disabled={loading}
-              className="absolute inset-y-0 left-0 w-1/2 opacity-0"
-              onClick={() => onChange(halfVal)}
-              tabIndex={-1}
-            />
-            <button
-              type="button"
-              disabled={loading}
-              className="absolute inset-y-0 right-0 w-1/2 opacity-0"
-              onClick={() => onChange(fullVal)}
-              tabIndex={-1}
-            />
-          </div>
-        )
-      })}
-      {rating != null && (
-        <button
-          type="button"
-          disabled={loading}
-          className="ml-1 text-[10px] text-white/30 transition-colors hover:text-white/60 disabled:opacity-50"
-          onClick={() => onChange(rating)}
-          title="Clear rating"
-        >
-          ✕
-        </button>
-      )}
-    </div>
-  )
-}
-
 export default function MusicAlbum() {
   const navigate = useNavigate()
   const { albumKey = '' } = useParams()
@@ -333,7 +259,11 @@ export default function MusicAlbum() {
   const [fullAlbumCandidates, setFullAlbumCandidates] = useState<InvidiousVideo[]>([])
   const [fullAlbumLoading, setFullAlbumLoading] = useState(false)
   const [albumPlayBusy, setAlbumPlayBusy] = useState(false)
+  const [playMode, setPlayMode] = useState<AlbumPlayMode>('songs')
+  const [songsProgress, setSongsProgress] = useState<{ done: number; total: number } | null>(null)
   const activatePlayer = usePlayerStore((s) => s.activatePlayer)
+  const setWatchTimestamps = usePlayerStore((s) => s.setWatchTimestamps)
+  const playQueue = useQueueStore((s) => s.playQueue)
 
   const titleParam = (searchParams.get('title') || '').trim()
   const artistParam = (searchParams.get('artist') || '').trim()
@@ -341,7 +271,6 @@ export default function MusicAlbum() {
   const [albumRatingBusy, setAlbumRatingBusy] = useState<Record<string, boolean>>({})
   const [followedArtist, setFollowedArtist] = useState<FollowedArtist | null>(null)
   const [followBusy, setFollowBusy] = useState(false)
-  const [followCheckBusy, setFollowCheckBusy] = useState(false)
   const [autoFollowToast, setAutoFollowToast] = useState<string | null>(null)
   const [tagAssignOpen, setTagAssignOpen] = useState(false)
   const [tagVideoId, setTagVideoId] = useState<string | null>(null)
@@ -462,8 +391,32 @@ export default function MusicAlbum() {
   const canOpenVideo = Boolean(album?.primary_video_id)
   const bandcampAlbumUrl = (album?.bandcamp_url || '').trim()
   const bandcampPrimary = Boolean(album?.primary_target_kind === 'bandcamp' && bandcampAlbumUrl)
-  const playlistPrimary = Boolean(album?.primary_target_kind === 'playlist' && canOpenPlaylist)
   const videoPrimary = Boolean(album?.primary_target_kind === 'video' && canOpenVideo)
+
+  const availableModes = useMemo((): AlbumPlayMode[] => {
+    if (!album) return []
+    const modes: AlbumPlayMode[] = []
+    if ((data?.tracks?.length ?? 0) > 0) modes.push('songs')
+    if (fullAlbumCandidates.length > 0 || fullAlbumLoading) modes.push('fullAlbum')
+    if (bandcampAlbumUrl) modes.push('bandcamp')
+    if (canOpenPlaylist) modes.push('playlist')
+    return modes
+  }, [album, data?.tracks, fullAlbumCandidates.length, fullAlbumLoading, bandcampAlbumUrl, canOpenPlaylist])
+
+  useEffect(() => {
+    if (!data) return
+    if ((data.tracks?.length ?? 0) > 0) setPlayMode('songs')
+    else if (data.album.bandcamp_url) setPlayMode('bandcamp')
+    else if (data.album.primary_playlist_id) setPlayMode('playlist')
+    else setPlayMode('fullAlbum')
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data?.album?.album_key])
+
+  useEffect(() => {
+    if (availableModes.length > 0 && !availableModes.includes(playMode)) {
+      setPlayMode(availableModes[0])
+    }
+  }, [availableModes, playMode])
 
   const latestReleaseTitle = followedArtist?.last_release_title || ''
 
@@ -486,11 +439,6 @@ export default function MusicAlbum() {
     }
   }, [album?.artist])
 
-  async function refreshFollowState(artistName: string) {
-    const result = await api.musicArtistFollowState(artistName)
-    setFollowedArtist(result.artist)
-  }
-
   async function handleFollowToggle() {
     const name = album?.artist?.trim()
     if (!name || followBusy) return
@@ -508,18 +456,6 @@ export default function MusicAlbum() {
       }
     } finally {
       setFollowBusy(false)
-    }
-  }
-
-  async function handleCheckReleases() {
-    const name = album?.artist?.trim()
-    if (!name || !followedArtist || followCheckBusy) return
-    setFollowCheckBusy(true)
-    try {
-      await api.checkFollowedMusicArtists()
-      await refreshFollowState(name)
-    } finally {
-      setFollowCheckBusy(false)
     }
   }
 
@@ -625,9 +561,9 @@ export default function MusicAlbum() {
     }
   }
 
-  // Full-album Invidious fallback: search when there's no playlist / primary video (includes Bandcamp-primary releases).
+  // Always search for full-album YouTube video as an available play mode.
   useEffect(() => {
-    if (!album || canOpenPlaylist || canOpenVideo) return
+    if (!album) return
     let cancelled = false
     const albumArtist = album.artist || ''
     const albumTitle = album.title || ''
@@ -645,93 +581,125 @@ export default function MusicAlbum() {
       .finally(() => { if (!cancelled) setFullAlbumLoading(false) })
 
     return () => { cancelled = true }
-  }, [album, canOpenPlaylist, canOpenVideo])
+  }, [album?.album_key])
 
   async function handlePlayAll() {
     if (!album || albumPlayBusy) return
-
-    if (album.primary_video_id) {
-      activatePlayer(album.primary_video_id, {
-        title: album.title,
-        artist: album.artist || '',
-        album: album.title,
-        thumbnail: album.cover_art,
-        mediaKind: 'music',
-        preferClientNowPlaying: true,
-      })
-      return
+    switch (playMode) {
+      case 'songs': await handlePlayAllSongs(); break
+      case 'fullAlbum': await handlePlayFullAlbumVideo(); break
+      case 'bandcamp': handlePlayBandcamp(); break
+      case 'playlist': handlePlayPlaylist(); break
     }
-    if (album.primary_playlist_id) {
-      navigate(`/playlist/${album.primary_playlist_id}`)
-      return
-    }
+  }
 
-    let candidates = fullAlbumCandidates
-    if (candidates.length === 0) {
-      setAlbumPlayBusy(true)
-      try {
-        candidates = await searchFullAlbumYoutube(
-          album.artist || '',
-          album.title || '',
-          album.track_count ?? undefined,
-        )
-      } catch {
-        candidates = []
-      } finally {
-        setAlbumPlayBusy(false)
-      }
-    }
-
-    if (candidates.length > 0) {
-      navigate(`/watch?v=${candidates[0].videoId}`)
-      return
-    }
-
-    setAlbumPlayBusy(true)
-    try {
-      const q = `${album.artist || ''} ${album.title || ''}`.trim()
-      if (q) {
-        const ms = await api.musicSearch(q)
-        const vid =
-          ms.videos[0]?.videoId
-          || ms.tracks[0]?.matched_video_id
-          || ms.tracks.find((t) => t.matched_video_id)?.matched_video_id
-        if (vid) {
-          activatePlayer(vid, {
-            title: album.title,
-            artist: album.artist || '',
-            album: album.title,
-            thumbnail: album.cover_art,
-            mediaKind: 'music',
-            preferClientNowPlaying: true,
-          })
-          return
-        }
-      }
-
-      const fb = await api.musicFallback({
-        title: album.title,
-        artist: album.artist || '',
-      })
-      if (fb.bandcamp_audio_url) {
-        activatePlayer(BANDCAMP_DIRECT_VIDEO_ID, {
-          title: album.title,
-          artist: album.artist || '',
-          album: album.title,
-          thumbnail: album.cover_art,
-          mediaKind: 'music',
-          preferClientNowPlaying: true,
-        })
-        return
-      }
-    } catch (e) {
-      console.warn('[MusicAlbum] handlePlayAll fallback chain failed', e)
-    } finally {
-      setAlbumPlayBusy(false)
-    }
-
+  function handlePlayBandcamp() {
+    if (!album) return
     if (bandcampAlbumUrl) {
       window.open(bandcampAlbumUrl, '_blank', 'noopener,noreferrer')
+    } else if (album.artist) {
+      window.open(bandcampSearchUrl(album.artist), '_blank', 'noopener,noreferrer')
+    }
+  }
+
+  function handlePlayPlaylist() {
+    if (!album?.primary_playlist_id) return
+    navigate(`/playlist/${album.primary_playlist_id}`)
+  }
+
+  async function handlePlayAllSongs() {
+    if (!data?.tracks?.length || !album) return
+    const tracks = orderedAlbumTracks(data.tracks)
+    setAlbumPlayBusy(true)
+    setSongsProgress({ done: 0, total: tracks.length })
+    try {
+      const resolved = await Promise.allSettled(
+        tracks.map(async (track): Promise<QueueItem | null> => {
+          const trackArtist = track.artist || album.artist || ''
+          const q = `${track.title} ${trackArtist}`.trim()
+          const results = await api.musicSearch(q)
+          let videoId = results.tracks[0]?.matched_video_id || results.videos[0]?.videoId
+          let thumbnail = results.tracks[0]?.cover_art || results.videos[0]?.videoThumbnails?.[0]?.url || album.cover_art || ''
+          if (!videoId && trackArtist) {
+            try {
+              const topicRes = await api.search(`${trackArtist} - Topic ${track.title}`)
+              videoId = topicRes.videos[0]?.videoId
+              thumbnail = topicRes.videos[0]?.videoThumbnails?.[0]?.url || album.cover_art || ''
+            } catch { /* ignore */ }
+          }
+          setSongsProgress((p) => p ? { ...p, done: p.done + 1 } : p)
+          if (!videoId) return null
+          return {
+            videoId,
+            title: track.title,
+            thumbnail: thumbnail || undefined,
+            duration: track.duration ?? undefined,
+            author: trackArtist || undefined,
+          }
+        }),
+      )
+
+      const items: QueueItem[] = resolved
+        .filter((r): r is PromiseFulfilledResult<QueueItem | null> => r.status === 'fulfilled')
+        .map((r) => r.value)
+        .filter((item): item is QueueItem => item !== null)
+
+      if (items.length === 0) {
+        if (bandcampAlbumUrl) handlePlayBandcamp()
+        else if (canOpenPlaylist) handlePlayPlaylist()
+        return
+      }
+
+      const source: QueueSource = {
+        kind: 'album',
+        playlistId: album.album_key,
+        title: album.title,
+        thumbnail: album.cover_art || undefined,
+        author: album.artist || undefined,
+        totalItems: items.length,
+      }
+      playQueue(items, 0, source)
+      navigate(`/watch?v=${encodeURIComponent(items[0].videoId)}`)
+    } finally {
+      setSongsProgress(null)
+      setAlbumPlayBusy(false)
+    }
+  }
+
+  async function handlePlayFullAlbumVideo(video?: InvidiousVideo) {
+    if (!album) return
+    let target = video
+    if (!target) {
+      let candidates = fullAlbumCandidates
+      if (candidates.length === 0) {
+        setAlbumPlayBusy(true)
+        try {
+          candidates = await searchFullAlbumYoutube(album.artist || '', album.title || '', album.track_count ?? undefined)
+          setFullAlbumCandidates(candidates)
+        } catch {
+          candidates = []
+        } finally {
+          setAlbumPlayBusy(false)
+        }
+      }
+      if (candidates.length === 0) return
+      target = candidates[0]
+    }
+
+    activatePlayer(target.videoId, {
+      title: album.title,
+      artist: album.artist || '',
+      album: album.title,
+      thumbnail: album.cover_art || target.videoThumbnails?.[0]?.url,
+      mediaKind: 'music',
+      preferClientNowPlaying: true,
+    })
+
+    if (data?.tracks?.length && target.lengthSeconds) {
+      const markers = buildVirtualTrackMarkers(data.tracks, target.lengthSeconds)
+      if (markers?.length) {
+        setWatchTimestamps(markers.map((m) => ({ time: m.start, label: m.title })))
+      }
     }
   }
 
@@ -818,7 +786,7 @@ export default function MusicAlbum() {
       {album ? (
         <>
           {autoFollowToast ? (
-            <div className="fixed bottom-6 left-1/2 z-[999] -translate-x-1/2 rounded-full border border-emerald-400/30 bg-[rgba(8,12,22,0.92)] px-4 py-2 text-[13px] font-medium text-emerald-300 shadow-lg backdrop-blur-sm">
+            <div className="fixed bottom-6 left-1/2 z-[999] -translate-x-1/2 rounded-full border border-emerald-400/30 bg-bg-2/92 px-4 py-2 text-[13px] font-medium text-emerald-300 shadow-lg backdrop-blur-sm">
               {autoFollowToast}
             </div>
           ) : null}
@@ -870,16 +838,14 @@ export default function MusicAlbum() {
                 <div className="mt-5 flex flex-wrap items-center gap-3">
                   <button
                     type="button"
-                    className="flex h-14 w-14 flex-shrink-0 items-center justify-center rounded-full bg-accent text-white shadow-lg transition-all duration-200 hover:scale-[1.06] hover:bg-accent-hover active:scale-100 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:scale-100"
+                    className="flex h-14 w-14 flex-shrink-0 items-center justify-center rounded-full bg-accent text-on-accent shadow-lg transition-all duration-200 hover:scale-[1.06] hover:bg-accent-hover active:scale-100 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:scale-100"
                     onClick={() => { void handlePlayAll() }}
-                    disabled={
-                      albumPlayBusy
-                      || (fullAlbumLoading && fullAlbumCandidates.length === 0 && !canOpenPlaylist && !canOpenVideo && !bandcampPrimary)
-                    }
+                    disabled={albumPlayBusy || (playMode === 'fullAlbum' && fullAlbumLoading && fullAlbumCandidates.length === 0)}
                     title={
-                      bandcampPrimary
-                        ? 'Play in app (YouTube via yt-dlp, then Bandcamp stream)'
-                        : 'Play album'
+                      playMode === 'songs' ? 'Play album — individual tracks'
+                      : playMode === 'fullAlbum' ? 'Play full album video with chapter markers'
+                      : playMode === 'bandcamp' ? 'Open on Bandcamp'
+                      : 'Play via YouTube playlist'
                     }
                   >
                     <svg viewBox="0 0 24 24" className="ml-0.5 h-6 w-6" fill="currentColor"><polygon points="5,3 19,12 5,21" /></svg>
@@ -931,7 +897,7 @@ export default function MusicAlbum() {
                       )}
                     </button>
                   ) : null}
-                  <StarRating
+                  <AlbumStarRating
                     rating={album.rating ?? null}
                     loading={Boolean(albumRatingBusy[album.album_key])}
                     onChange={(value) => { void handleAlbumRating(album, value) }}
@@ -952,11 +918,42 @@ export default function MusicAlbum() {
                     )}
                   </button>
                 </div>
+                {availableModes.length >= 2 ? (
+                  <div className="mt-3 flex flex-wrap gap-1.5">
+                    {availableModes.map((mode) => {
+                      const labels: Record<AlbumPlayMode, string> = {
+                        songs: 'Songs',
+                        fullAlbum: 'Full Album',
+                        bandcamp: 'Bandcamp',
+                        playlist: 'Playlist',
+                      }
+                      return (
+                        <button
+                          key={mode}
+                          type="button"
+                          className={`rounded-full px-3 py-1 text-[11px] font-medium transition-colors ${
+                            playMode === mode
+                              ? 'bg-white/22 text-white'
+                              : 'bg-white/8 text-white/58 hover:bg-white/14 hover:text-white/85'
+                          }`}
+                          onClick={() => setPlayMode(mode)}
+                        >
+                          {labels[mode]}
+                        </button>
+                      )
+                    })}
+                    {songsProgress ? (
+                      <span className="self-center text-[11px] text-white/55">
+                        Resolving {songsProgress.done}/{songsProgress.total}…
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
                 {tagResolveError ? (
                   <p className="mt-2 max-w-xl text-[11px] text-amber-200/90">{tagResolveError}</p>
                 ) : null}
                 {followedArtist && album.artist ? (
-                  <div className="mt-4 rounded-[20px] border border-white/12 bg-black/20 px-4 py-3 text-[12px] text-white/78 shadow-[0_14px_34px_rgba(0,0,0,0.18)]">
+                  <div className="mt-4 rounded-sheet border border-white/12 bg-black/20 px-4 py-3 text-[12px] text-white/78 shadow-[0_14px_34px_rgba(0,0,0,0.18)]">
                     <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-white/48">Release radar</p>
                     <p className="mt-1 text-[14px] font-semibold text-white">
                       {latestReleaseTitle || 'Waiting for the first tracked release'}
@@ -1014,7 +1011,7 @@ export default function MusicAlbum() {
                           </button>
                           {openTrackMenu === idx && (
                             <div
-                              className="absolute right-0 top-full z-30 mt-1 w-48 rounded-[14px] border border-border bg-[rgba(8,12,22,0.97)] py-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.4)] backdrop-blur-xl"
+                              className="absolute right-0 top-full z-30 mt-1 w-48 rounded-panel border border-border bg-bg-2/97 py-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.4)] backdrop-blur-xl"
                               onClick={(e) => e.stopPropagation()}
                             >
                               <button
@@ -1104,10 +1101,10 @@ export default function MusicAlbum() {
             </aside>
           </div>
 
-          {(!canOpenPlaylist && !canOpenVideo) ? (
+          {(fullAlbumCandidates.length > 0 || fullAlbumLoading) ? (
             <section className="mt-7">
               <div className="mb-3 flex items-center gap-3">
-                <h2 className="text-[22px] font-semibold tracking-[-0.02em] text-text">Found on YouTube</h2>
+                <h2 className="text-[22px] font-semibold tracking-[-0.02em] text-text">Full Album on YouTube</h2>
                 {fullAlbumLoading ? <span className="text-[12px] text-text-2">Searching…</span> : null}
               </div>
               {fullAlbumCandidates.length > 0 ? (
@@ -1115,7 +1112,7 @@ export default function MusicAlbum() {
                   {fullAlbumCandidates.map((v) => (
                     <div key={v.videoId} className="flex items-center gap-3 rounded-lg p-3 transition-colors hover:bg-bg-3">
                       {v.videoThumbnails?.[0]?.url ? (
-                        <img src={v.videoThumbnails[0].url} alt="" className="h-14 w-24 flex-shrink-0 rounded-[10px] object-cover" loading="lazy" />
+                        <img src={v.videoThumbnails[0].url} alt="" className="h-14 w-24 flex-shrink-0 rounded-card object-cover" loading="lazy" />
                       ) : null}
                       <div className="min-w-0 flex-1">
                         <p className="line-clamp-2 text-[13px] font-medium text-text">{v.title}</p>
@@ -1123,20 +1120,35 @@ export default function MusicAlbum() {
                           {v.author ? <span>{v.author}</span> : null}
                           {v.lengthSeconds ? <span>{formatMusicDuration(v.lengthSeconds)}</span> : null}
                           {v.viewCount ? <span>{formatMusicCompactCount(v.viewCount)} views</span> : null}
+                          {data?.tracks?.length && v.lengthSeconds
+                            ? (() => {
+                                const m = buildVirtualTrackMarkers(data.tracks, v.lengthSeconds)
+                                return m?.length
+                                  ? <span className="text-accent/80">{m.length} chapters</span>
+                                  : null
+                              })()
+                            : null}
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        className="flex-shrink-0 rounded-full bg-bg-3/70 px-3 py-1.5 text-[11px] text-text-2 transition-colors hover:text-text"
-                        onClick={() => navigate(`/watch?v=${v.videoId}`)}
-                      >
-                        Watch
-                      </button>
+                      <div className="flex flex-shrink-0 gap-1.5">
+                        <button
+                          type="button"
+                          className="rounded-full bg-bg-3/70 px-3 py-1.5 text-[11px] text-text-2 transition-colors hover:text-text"
+                          onClick={() => { void handlePlayFullAlbumVideo(v) }}
+                        >
+                          Play
+                        </button>
+                        <button
+                          type="button"
+                          className="rounded-full bg-bg-3/70 px-3 py-1.5 text-[11px] text-text-2 transition-colors hover:text-text"
+                          onClick={() => navigate(`/watch?v=${v.videoId}`)}
+                        >
+                          Watch
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
-              ) : !fullAlbumLoading ? (
-                <p className="text-[13px] text-text-2">No full album video found on YouTube.</p>
               ) : null}
             </section>
           ) : null}
@@ -1178,7 +1190,7 @@ export default function MusicAlbum() {
               {recTab === 'recommended' ? (
                 recsLoading ? (
                   <div className="flex items-center justify-center py-16 text-[13px] text-text-2">
-                    <span className="spinner mr-3" />Loading recommendations…
+                    <span className="mr-3 inline-block h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-text-2/25 border-t-accent align-[-3px]" />Loading recommendations…
                   </div>
                 ) : recommendations.length > 0 ? (
                   <AlbumScroller

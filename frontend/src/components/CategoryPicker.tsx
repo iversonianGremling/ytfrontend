@@ -83,7 +83,7 @@ export default function CategoryPicker({ value, onChange, placeholder = 'Search 
         {value ? (
           <span className="flex items-center gap-1 flex-1 min-w-0">
             <span className="text-[11px] text-accent truncate flex-1" title={value.path}>{value.path}</span>
-            <button onClick={clear} className="text-text-2 hover:text-text text-xs ml-1 flex-shrink-0">✕</button>
+            <button onClick={clear} className="ghost text-text-2 hover:text-text text-xs ml-1 flex-shrink-0">✕</button>
           </span>
         ) : (
           <input
@@ -120,7 +120,7 @@ export default function CategoryPicker({ value, onChange, placeholder = 'Search 
               <button
                 key={cat.id}
                 onClick={() => select(cat)}
-                className="w-full text-left px-3 py-1.5 hover:bg-bg-3 flex items-center gap-1"
+                className="w-full text-left px-3 py-1.5 hover:bg-bg-3 flex items-center justify-start gap-1"
                 style={{ paddingLeft: `${12 + depth * 14}px` }}
               >
                 {depth > 0 && <span className="text-text-2 text-[10px]">└</span>}

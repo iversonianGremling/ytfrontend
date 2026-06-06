@@ -3,7 +3,7 @@ import type {
   CommentsResponse, ChannelInfo, Subscription, Playlist,
   PlaylistDetail, PlaylistVideo, FeedItem, VideoRating, HistoryItem, HistoryOrder, SubFeedResponse,
   CrawlerStats, WeightRule, Attribute, AttributeScores, ContinueWatchingItem,
-  WhyResponse, CategoryNode, LikedItem, ExploreResult, CategoryTreeNode, CategoryDetail, TagInfo, ItemAssignment, CategoryRecResponse,
+  WhyResponse, CategoryNode, LikedItem, ExploreResult, CategoryTreeNode, CategoryDetail, TagInfo, TagItemsResponse, ItemAssignment, CategoryRecResponse,
   MusicSearchResponse, MusicArtistDetailResponse, MusicAlbumDetailResponse, MusicAlbumGroup, MusicRecognition, MusicRecommendation, MusicPlaylistRecommendationsResponse, MusicLyricsResponse, MusicStatsResponse, MusicFallbackResponse, SearchResponse,
   MusicJob, MusicLibraryItem, MusicPlaylistResult, MusicTagsResponse, MusicTopAlbumStat, MusicTopArtistStat, PlaylistProgress, AutoscanStatus, TakeoutImportJob,
   ChannelBrowsePage, ChannelStatsSummary, FeedFilter, MusicFollowOverviewResponse, ArtistFollowStateResponse, ArtistReleaseSummary,
@@ -64,7 +64,29 @@ async function put<T>(path: string, body: unknown = {}): Promise<T> {
   return res.json()
 }
 
+export interface FetchHealthMethod { status: string; last_ok_ts: number | null; last_err: string | null; last_err_ts: number | null }
+export interface FetchHealthRelay { relay: string; picks: number; blocks: number; conn_fail: number; score: number; on_cooldown: boolean; last_block_ts?: number; last_ok_ts?: number }
+export interface FetchHealth {
+  updated_at: number
+  exit: {
+    proxy: string
+    current_ip: string | null
+    current_relay: string | null
+    rotations_total: number
+    recent_bot_blocks: number
+    interactive_active: boolean
+    rotating: boolean
+    last_rotate_ts: number
+    relay_stats: FetchHealthRelay[]
+  }
+  methods: Record<string, FetchHealthMethod>
+}
+
 export const api = {
+  // Fetch pipeline observability
+  fetchHealth: () => get<FetchHealth>('/fetch/health'),
+  fetchRotate: () => post<{ changed: boolean; new_ip: string | null; skipped: boolean }>('/fetch/rotate'),
+
   // Video playback
   videoInfo: (id: string) => get<VideoInfo>(`/video/${id}/info`),
   streamUrl: (id: string, format_id: string) =>
@@ -74,6 +96,10 @@ export const api = {
   subtitleUrl: (id: string, label: string) =>
     `${BASE}/video/${id}/subtitle?label=${encodeURIComponent(label)}`,
   localUrl: (id: string) => `${BASE}/video/${id}/local`,
+  lqUrl: (id: string) => `${BASE}/video/${id}/lq`,
+  mpvUrl: (id: string, quality = 720, start?: number) =>
+    `${BASE}/mpv/stream?v=${id}&quality=${quality}${start !== undefined && start > 0 ? `&start=${start}` : ''}`,
+  lqStatus: (id: string) => get<{ status: string; url?: string }>(`/video/${id}/lq/status`),
   triggerDownload: (id: string) => post<{ status: string; progress: number; eta?: number | null; phase?: string | null; mode?: 'video' | 'audio' }>(`/video/${id}/download`),
   deleteDownload: (id: string) => del<{ ok: boolean; deleted: boolean }>(`/video/${id}/download`),
   downloadStatus: (id: string) => get<{ status: string; progress: number; eta?: number | null; phase?: string | null; mode?: 'video' | 'audio' }>(`/video/${id}/download-status`),
@@ -82,11 +108,20 @@ export const api = {
     post<{ ok: boolean; media_override: string }>(`/video/${id}/media-override`, { mode }),
   clearMediaOverride: (id: string) => del<{ ok: boolean }>(`/video/${id}/media-override`),
   prefetch: (id: string) => get<Record<string, never>>(`/video/${id}/prefetch`),
+  ytdlpStatus: (id: string) => get<{ ready: boolean; status?: string; message?: string }>(`/video/${id}/ytdlp-status`),
   ytdlpFormats: (id: string) => get<VideoFormat[]>(`/video/${id}/formats`),
   recommendations: (id: string) => get<Recommendation[]>(`/video/${id}/recommendations`),
 
   // Music
   musicSearch: (q: string, page = 1) => get<MusicSearchResponse>('/music/search', { q, page }),
+  /** Combined recommenderr feed generation across music graphs; bumps on every music recompute. */
+  musicFeedVersion: () => get<{ generation: number }>('/music/feed-version'),
+  /** A track's YouTube tags + which are already filtered (for the music dislike panel). */
+  musicVideoKeywords: (videoId: string) =>
+    get<{ video_id: string; keywords: string[]; filtered: string[] }>(`/music/video-keywords/${videoId}`),
+  /** Stop recommending music tracks tagged/titled with this keyword. */
+  suppressMusicKeyword: (keyword: string) =>
+    post<{ ok: boolean; keyword: string }>('/music/suppress-keyword', { keyword }),
   musicArtistDetail: (artistName: string) => get<MusicArtistDetailResponse>(`/music/artist/${encodeURIComponent(artistName)}`),
   musicAlbumDetail: (albumKey: string, params: { title?: string; artist?: string } = {}) =>
     get<MusicAlbumDetailResponse>(`/music/album/${encodeURIComponent(albumKey)}`, params),
@@ -247,6 +282,8 @@ export const api = {
       offset,
       ...(opts?.musicLabeledOnly ? { music_labeled_only: true } : {}),
     }),
+  subscriptionRecentUploads: (limit = 36, offset = 0) =>
+    get<SubFeedResponse>('/local/subscriptions/recent-uploads', { limit, offset }),
 
   // Local playlists
   localPlaylists: (tag_id?: number) =>
@@ -263,12 +300,21 @@ export const api = {
     del<void>(`/local/playlists/${playlistId}/videos/${videoId}`),
 
   // Local feed
-  localFeed: (limit = 100, offset = 0, category?: string, sort: 'score' | 'date' | 'title' | 'channel' | 'duration' = 'score') => {
+  localFeed: async (limit = 100, offset = 0, category?: string, sort: 'score' | 'date' | 'title' | 'channel' | 'duration' = 'score') => {
     const params: Record<string, string | number> = { limit, offset, sort }
     if (category) params.category = category
-    return get<FeedItem[]>('/local/feed', params)
+    const res = await get<{ videos: FeedItem[] } | FeedItem[]>('/local/feed', params)
+    return (Array.isArray(res) ? res : (res as { videos: FeedItem[] }).videos ?? []) as FeedItem[]
   },
   feedCategories: () => get<string[]>('/local/feed/categories'),
+  /** Recommenderr feed generation for the video graph; bumps on every recompute. */
+  feedVersion: () => get<{ generation: number | null }>('/local/feed/version'),
+  /** A video's YouTube tags + which are already filtered (for the dislike panel). */
+  videoKeywords: (videoId: string) =>
+    get<{ video_id: string; keywords: string[]; filtered: string[] }>(`/local/feed/${videoId}/keywords`),
+  /** Stop recommending anything tagged (or titled) with this keyword. */
+  suppressKeyword: (keyword: string) =>
+    post<{ ok: boolean; keyword: string }>('/local/feed/suppress-keyword', { keyword }),
   recomputeFeed: () => post<{ ok: boolean }>('/local/feed/recompute'),
   clearFeed: () => del<void>('/local/feed'),
   saveRecs: (videoId: string, title: string) =>
@@ -519,6 +565,7 @@ export const catApi = {
 
   // Tags
   allTags: (limit = 500) => get<TagInfo[]>(`${CAT}/tags`, { limit }),
+  tagItems: (tagId: number, limit = 300) => get<TagItemsResponse>(`${CAT}/tags/${tagId}/items`, { limit }),
   searchTags: (q: string, limit = 15) => get<TagInfo[]>(`${CAT}/tags/search`, { q, limit }),
   suggestTags: (params: { q?: string; category_id?: number; video_id?: string; channel_id?: string; limit?: number }) =>
     get<TagInfo[]>(`${CAT}/tags/suggest`, params as Record<string, string | number>),

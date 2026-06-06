@@ -65,6 +65,15 @@ export interface VideoInfo {
   album_track_markers_source?: string
   formats?: VideoFormat[]
   subtitles?: Subtitle[]
+  /** Which fetch source served this metadata: Invidious → yt-dlp → camoufox → static fallback. */
+  source?: 'invidious' | 'ytdlp' | 'camoufox' | 'fallback'
+  stream_error?: {
+    invidious?: string | null
+    ytdlp?: string | null
+    camoufox?: string | null
+    bot_detected?: boolean
+    served_by?: string
+  } | null
 }
 
 export interface VideoThumbnail {
@@ -412,6 +421,28 @@ export interface TagInfo {
   source?: string  // 'category' | 'peer' | 'global'
 }
 
+export interface TagItemVideo {
+  video_id: string
+  title: string
+  thumbnail: string | null
+  author: string | null
+  author_id: string | null
+}
+export interface TagItemChannel {
+  channel_id: string
+  channel_name: string
+  thumbnail: string | null
+}
+export interface TagItemCategory {
+  id: number
+  name: string
+}
+export interface TagItemsResponse {
+  videos: TagItemVideo[]
+  channels: TagItemChannel[]
+  categories: TagItemCategory[]
+}
+
 export interface CategoryRef {
   id: number
   name: string
@@ -622,6 +653,8 @@ export interface MusicAlbumGroup {
   primary_video_author?: string
   primary_video_thumbnail?: string
   primary_video_duration?: number
+  /** Best-effort total album runtime (metadata track sum, YT playlist sum, single full-album video, or Bandcamp). */
+  total_duration_seconds?: number
   primary_video_view_count?: number
   primary_video_published?: number
   primary_video_is_full_album?: boolean

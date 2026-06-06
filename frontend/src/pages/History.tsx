@@ -3,9 +3,8 @@ import { useNavigate } from 'react-router-dom'
 import { api } from '../lib/api'
 import type { CategoryRef, HistoryItem, HistoryOrder, InvidiousVideo, VideoRating } from '../types'
 import VideoCard from '../components/VideoCard'
+import CardActions from '../components/CardActions'
 import { EmptyState, PageHero, SectionCard, SegmentedBar } from '../components/PageChrome'
-import RatingControl from '../components/RatingControl'
-import VideoOrganizerButton from '../components/VideoOrganizerButton'
 
 const HISTORY_ORDER_LABELS: Record<HistoryOrder, string> = {
   watched_at: 'Recently watched',
@@ -100,19 +99,6 @@ function FolderIcon() {
   )
 }
 
-function TrashIcon() {
-  return (
-    <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M3.5 4.5h9" />
-      <path d="M6 4.5v-1h4v1" />
-      <path d="M5 6.5v5" />
-      <path d="M8 6.5v5" />
-      <path d="M11 6.5v5" />
-      <path d="M4.5 4.5 5 13h6l.5-8.5" />
-    </svg>
-  )
-}
-
 function MetaChip({
   icon,
   children,
@@ -139,57 +125,6 @@ function MetaChip({
   )
 }
 
-function RatingButtons({
-  videoId,
-  initialRating = null,
-  onRatingChange,
-}: {
-  videoId: string
-  initialRating?: VideoRating | null
-  onRatingChange?: (rating: VideoRating | null) => void
-}) {
-  const [rating, setRating] = useState<VideoRating | null>(initialRating)
-  const [loading, setLoading] = useState(false)
-
-  useEffect(() => {
-    setRating(initialRating ?? null)
-  }, [initialRating])
-
-  useEffect(() => {
-    if (initialRating !== undefined) return
-    api.getRating(videoId).then((response) => setRating(response.rating)).catch(() => {})
-  }, [videoId, initialRating])
-
-  async function handleRate(nextRating: number) {
-    if (loading) return
-    setLoading(true)
-    try {
-      const resolvedRating = rating === nextRating ? null : nextRating
-      if (resolvedRating == null) {
-        await api.removeRating(videoId)
-      } else {
-        await api.setRating(videoId, resolvedRating)
-      }
-      setRating(resolvedRating)
-      onRatingChange?.(resolvedRating)
-    } catch (error) {
-      console.error(error)
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  return (
-    <RatingControl
-      rating={rating}
-      loading={loading}
-      onChange={handleRate}
-      title={rating != null ? `Rated ${rating}/10` : 'Rate this video'}
-      size="sm"
-    />
-  )
-}
-
 interface HistoryProps {
   embedded?: boolean
   initialLikedOnly?: boolean
@@ -211,6 +146,8 @@ export default function History({
   const [searchInput, setSearchInput] = useState('')
   const [likedOnly, setLikedOnly] = useState(initialLikedOnly)
   const [orderBy, setOrderBy] = useState<HistoryOrder>(initialOrderBy)
+  const [orderDropdownOpen, setOrderDropdownOpen] = useState(false)
+  const orderDropdownRef = useRef<HTMLDivElement>(null)
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
@@ -243,6 +180,17 @@ export default function History({
     fetchHistory(search, likedOnly, orderBy)
   }, [search, likedOnly, orderBy, fetchHistory])
 
+  useEffect(() => {
+    if (!orderDropdownOpen) return
+    function onDown(e: MouseEvent) {
+      if (!orderDropdownRef.current?.contains(e.target as Node)) {
+        setOrderDropdownOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [orderDropdownOpen])
+
   function handleSearchInput(value: string) {
     setSearchInput(value)
     if (searchTimer.current) clearTimeout(searchTimer.current)
@@ -271,16 +219,6 @@ export default function History({
   async function removeItem(videoId: string) {
     await api.deleteFromHistory(videoId).catch(() => {})
     setItems((previous) => previous.filter((video) => video.video_id !== videoId))
-  }
-
-  async function markNotMusic(videoId: string) {
-    // Remove genre classification by patching the history item genre to empty
-    // We do this by calling the setMediaOverride endpoint to mark as not music video
-    // and removing it from the music-genre filtered view
-    await api.setMediaOverride(videoId, 'not_music').catch(() => {})
-    setItems((previous) => previous.map((item) =>
-      item.video_id === videoId ? { ...item, genre: undefined } : item
-    ))
   }
 
   async function clearAll() {
@@ -375,23 +313,32 @@ export default function History({
 
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-[10px] font-medium uppercase tracking-[0.18em] text-text-2">Order by</span>
-              <div className="relative">
-                <select
-                  value={orderBy}
-                  onChange={(event) => setOrderBy(event.target.value as HistoryOrder)}
-                  className="h-10 min-w-[168px] appearance-none rounded-full border border-border bg-bg-3/70 px-3 pr-8 text-[12px] font-medium text-text-2 transition-colors duration-200 hover:border-accent/35 hover:text-text focus:border-accent/35 focus:outline-none focus:ring-0"
-                  aria-label="Order history"
-                  title="Order history"
+              <div className="relative" ref={orderDropdownRef}>
+                <button
+                  type="button"
+                  onClick={() => setOrderDropdownOpen((o) => !o)}
+                  className="flex h-10 min-w-[168px] items-center justify-between gap-2 rounded-full border border-border bg-bg-3/70 px-3 text-[12px] font-medium text-text-2 transition-colors duration-200 hover:border-accent/35 hover:text-text"
+                  aria-haspopup="listbox"
+                  aria-expanded={orderDropdownOpen}
                 >
-                  {(Object.keys(HISTORY_ORDER_LABELS) as HistoryOrder[]).map((value) => (
-                    <option key={value} value={value}>
-                      {HISTORY_ORDER_LABELS[value]}
-                    </option>
-                  ))}
-                </select>
-                <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-[10px] text-text-2">
-                  ▾
-                </span>
+                  <span>{HISTORY_ORDER_LABELS[orderBy]}</span>
+                  <span className="text-[10px] text-text-2">▾</span>
+                </button>
+                {orderDropdownOpen && (
+                  <div className="absolute right-0 top-[calc(100%+6px)] z-50 min-w-[168px] overflow-hidden rounded-card border border-border bg-bg-2 py-1 shadow-[0_12px_36px_rgba(0,0,0,0.45)]">
+                    {(Object.keys(HISTORY_ORDER_LABELS) as HistoryOrder[]).map((value) => (
+                      <button
+                        key={value}
+                        type="button"
+                        onClick={() => { setOrderBy(value); setOrderDropdownOpen(false) }}
+                        className={`flex w-full items-center px-4 py-2 text-left text-[12px] transition-colors duration-100 hover:bg-bg-3 ${value === orderBy ? 'text-accent font-semibold' : 'text-text-2 hover:text-text'}`}
+                      >
+                        {HISTORY_ORDER_LABELS[value]}
+                        {value === orderBy && <span className="ml-auto text-[10px] opacity-70">✓</span>}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -437,34 +384,25 @@ export default function History({
                       ) : null}
                     </>
                   )}
-                  actions={(
-                    <>
-                      <VideoOrganizerButton
-                        video={{
-                          video_id: item.video_id,
-                          title: item.title,
-                          thumbnail: item.thumbnail,
-                          duration: item.duration,
-                          author: item.author,
-                          author_id: item.author_id,
-                        }}
-                        onCategoryChange={(nextCategory) => handleItemCategoryChange(item.video_id, nextCategory)}
-                      />
-                      <RatingButtons
-                        videoId={item.video_id}
-                        initialRating={item.rating}
-                        onRatingChange={(nextRating) => handleItemRatingChange(item.video_id, nextRating)}
-                      />
-                      <button
-                        type="button"
-                        title="Remove from history"
-                        onClick={() => removeItem(item.video_id)}
-                        className="inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-full border border-red-500/18 bg-red-500/10 px-3 py-1.5 text-[11px] font-medium text-red-200 transition-colors duration-200 hover:border-red-500/45 hover:text-red-100"
-                      >
-                        <TrashIcon />
-                        Remove
-                      </button>
-                    </>
+                  actionBar={(
+                    <CardActions
+                      video={{
+                        videoId: item.video_id,
+                        title: item.title,
+                        thumbnail: item.thumbnail,
+                        duration: item.duration,
+                        author: item.author,
+                        authorId: item.author_id,
+                      }}
+                      initialRating={item.rating}
+                      onRatingChange={(nextRating) => handleItemRatingChange(item.video_id, nextRating)}
+                      onCategoryChange={(nextCategory) => handleItemCategoryChange(item.video_id, nextCategory)}
+                      context={{
+                        label: 'Remove from history',
+                        danger: true,
+                        onClick: () => { if (confirm('Remove this video from history?')) removeItem(item.video_id) },
+                      }}
+                    />
                   )}
                 />
               </div>

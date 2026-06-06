@@ -2,12 +2,22 @@ import { useEffect, useState, useRef } from 'react'
 import { useNavigate, useSearchParams, Link } from 'react-router-dom'
 import { api } from '../lib/api'
 import VideoCard from '../components/VideoCard'
-import AddToPlaylist from '../components/AddToPlaylist'
-import RatingControl from '../components/RatingControl'
+import CardActions from '../components/CardActions'
 import { EmptyState } from '../components/PageChrome'
-import type { InvidiousVideo, SearchChannelResult, SearchPlaylistResult, VideoRating } from '../types'
+import type { InvidiousVideo, SearchChannelResult, SearchPlaylistResult, SearchResponse } from '../types'
 
 const SECTION_PREVIEW_LIMIT = 6
+
+const searchCache = new Map<string, SearchResponse>()
+
+async function cachedSearch(q: string, page: number): Promise<SearchResponse> {
+  const key = `${q}::${page}`
+  const hit = searchCache.get(key)
+  if (hit) return hit
+  const data = await api.search(q, page)
+  searchCache.set(key, data)
+  return data
+}
 
 function formatCount(value?: number, noun?: string): string {
   if (value == null) return ''
@@ -17,84 +27,6 @@ function formatCount(value?: number, noun?: string): string {
 
 function resultImageUrl(url?: string): string {
   return url || ''
-}
-
-function toPlaylistVideo(video: InvidiousVideo) {
-  return {
-    video_id: video.videoId,
-    title: video.title,
-    thumbnail: video.videoThumbnails?.find((candidate) => candidate.quality === 'high')?.url
-      || video.videoThumbnails?.find((candidate) => candidate.quality === 'medium')?.url
-      || video.videoThumbnails?.[0]?.url,
-    duration: video.lengthSeconds,
-    author: video.author,
-    author_id: video.authorId,
-  }
-}
-
-function SearchVideoActions({ video }: { video: InvidiousVideo }) {
-  const [rating, setRating] = useState<VideoRating | null>(null)
-  const [ratingLoading, setRatingLoading] = useState(false)
-  const [showPlaylist, setShowPlaylist] = useState(false)
-
-  useEffect(() => {
-    let cancelled = false
-    api.getRating(video.videoId)
-      .then((response) => {
-        if (!cancelled) setRating(response.rating)
-      })
-      .catch(() => {})
-
-    return () => {
-      cancelled = true
-    }
-  }, [video.videoId])
-
-  async function handleRate(nextRating: number) {
-    if (ratingLoading) return
-    setRatingLoading(true)
-
-    try {
-      const resolvedRating = rating === nextRating ? null : nextRating as VideoRating
-      if (resolvedRating == null) {
-        await api.removeRating(video.videoId)
-      } else {
-        await api.setRating(video.videoId, resolvedRating)
-      }
-      setRating(resolvedRating)
-    } catch (error) {
-      console.error('Failed to update search result rating:', error)
-    } finally {
-      setRatingLoading(false)
-    }
-  }
-
-  return (
-    <>
-      <RatingControl
-        rating={rating}
-        loading={ratingLoading}
-        onChange={handleRate}
-        title={rating != null ? `Rated ${rating}/10` : 'Rate this video'}
-        size="sm"
-        className="shrink-0"
-      />
-      <button
-        type="button"
-        className="inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-full border border-border bg-bg-3/70 px-3 py-1.5 text-[11px] font-medium text-text-2 transition-colors duration-200 hover:border-accent/35 hover:text-text"
-        onClick={() => setShowPlaylist(true)}
-        aria-label={`Add ${video.title} to playlist`}
-      >
-        Playlist
-      </button>
-      {showPlaylist ? (
-        <AddToPlaylist
-          video={toPlaylistVideo(video)}
-          onClose={() => setShowPlaylist(false)}
-        />
-      ) : null}
-    </>
-  )
 }
 
 export default function Search() {
@@ -147,7 +79,7 @@ export default function Search() {
     setChannels([])
     setShowAllPlaylists(false)
     setShowAllChannels(false)
-    api.search(query, 1)
+    cachedSearch(query, 1)
       .then(data => {
         setVideos(data.videos ?? [])
         setPlaylists(data.playlists ?? [])
@@ -161,7 +93,7 @@ export default function Search() {
     pageRef.current++
     setLoading(true)
     try {
-      const data = await api.search(query, pageRef.current)
+      const data = await cachedSearch(query, pageRef.current)
       setVideos(prev => [...prev, ...(data.videos ?? [])])
       setPlaylists(prev => [...prev, ...(data.playlists ?? [])])
       setChannels(prev => [...prev, ...(data.channels ?? [])])
@@ -188,7 +120,7 @@ export default function Search() {
       )}
 
       {playlists.length > 0 && (
-        <section className="mb-6 rounded-[18px] border border-border/80 bg-bg-2/70 p-3 sm:p-4">
+        <section className="mb-6 rounded-panel border border-border/80 bg-bg-2/70 p-3 sm:p-4">
           <div className="mb-3 flex items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-semibold uppercase tracking-wide text-text-2">Playlists</h3>
@@ -209,16 +141,17 @@ export default function Search() {
               <Link
                 key={pl.playlistId}
                 to={`/playlist/${pl.playlistId}`}
-                className="flex min-h-[78px] items-center gap-3 rounded-[16px] border border-border/70 bg-bg-3/50 px-3 py-2.5 transition-colors hover:border-accent/30 hover:bg-bg-3"
+                className="flex min-h-[78px] items-center gap-3 rounded-panel border border-border/70 bg-bg-3/50 px-3 py-2.5 transition-colors hover:border-accent/30 hover:bg-bg-3"
               >
                 {pl.playlistThumbnail ? (
                   <img
+                    loading="lazy"
                     src={resultImageUrl(pl.playlistThumbnail)}
                     alt=""
-                    className="h-10 w-[72px] flex-shrink-0 rounded-[8px] object-cover"
+                    className="h-10 w-[72px] flex-shrink-0 rounded-control object-cover"
                   />
                 ) : (
-                  <div className="flex h-10 w-[72px] flex-shrink-0 items-center justify-center rounded-[8px] bg-bg text-[11px] font-semibold uppercase tracking-wide text-text-2">
+                  <div className="flex h-10 w-[72px] flex-shrink-0 items-center justify-center rounded-control bg-bg text-[11px] font-semibold uppercase tracking-wide text-text-2">
                     PL
                   </div>
                 )}
@@ -238,7 +171,7 @@ export default function Search() {
       )}
 
       {channels.length > 0 && (
-        <section className="mb-6 rounded-[18px] border border-border/80 bg-bg-2/70 p-3 sm:p-4">
+        <section className="mb-6 rounded-panel border border-border/80 bg-bg-2/70 p-3 sm:p-4">
           <div className="mb-3 flex items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-semibold uppercase tracking-wide text-text-2">Channels</h3>
@@ -259,10 +192,11 @@ export default function Search() {
               <Link
                 key={channel.authorId}
                 to={`/channel/${channel.authorId}`}
-                className="flex min-h-[88px] items-center gap-3 rounded-[16px] border border-border/70 bg-bg-3/50 px-3 py-2.5 transition-colors hover:border-accent/30 hover:bg-bg-3"
+                className="flex min-h-[88px] items-center gap-3 rounded-panel border border-border/70 bg-bg-3/50 px-3 py-2.5 transition-colors hover:border-accent/30 hover:bg-bg-3"
               >
                 {channel.authorThumbnails?.length ? (
                   <img
+                    loading="lazy"
                     src={resultImageUrl(channel.authorThumbnails.at(-1)?.url)}
                     alt={channel.author}
                     className="h-12 w-12 flex-shrink-0 rounded-full object-cover"
@@ -304,7 +238,7 @@ export default function Search() {
                 key={v.videoId}
                 video={v}
                 onPlay={() => navigate(`/watch?v=${v.videoId}`)}
-                actions={<SearchVideoActions video={v} />}
+                actionBar={<CardActions video={{ videoId: v.videoId, title: v.title, thumbnail: v.videoThumbnails?.[0]?.url, duration: v.lengthSeconds, author: v.author, authorId: v.authorId }} />}
               />
             ))}
           </div>

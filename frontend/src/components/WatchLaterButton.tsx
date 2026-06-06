@@ -31,7 +31,7 @@ interface WatchLaterButtonProps {
   videoId: string
   className?: string
   /** `pill`: filled circular control (watch chrome). `icon`: compact square with transparent idle state (default). */
-  variant?: 'icon' | 'pill'
+  variant?: 'icon' | 'pill' | 'labeled'
 }
 
 export default function WatchLaterButton({ videoId, className, variant = 'icon' }: WatchLaterButtonProps) {
@@ -107,6 +107,22 @@ export default function WatchLaterButton({ videoId, className, variant = 'icon' 
   const tonePill = active
     ? '!border-0 bg-amber-500/18 text-amber-100 hover:bg-amber-500/24'
     : '!border-0 bg-bg-3 text-text hover:bg-bg-3/75'
+
+  if (variant === 'labeled') {
+    return (
+      <button
+        type="button"
+        className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium transition-colors duration-200 disabled:opacity-50 ${active ? 'border-amber-500/40 bg-amber-500/15 text-amber-200' : 'border-border bg-bg-3/70 text-text-2 hover:border-accent/35 hover:text-text'} ${className ?? ''}`}
+        onClick={handleClick}
+        disabled={loading}
+        title={active ? 'Remove from Watch Later' : 'Save to Watch Later'}
+        aria-label={active ? 'Remove from Watch Later category' : 'Add to Watch Later category'}
+      >
+        <WatchLaterIcon className="h-[14px] w-[14px] shrink-0" />
+        <span>{active ? 'Saved' : 'Later'}</span>
+      </button>
+    )
+  }
 
   if (variant === 'pill') {
     return (

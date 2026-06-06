@@ -1204,7 +1204,7 @@ def get_ppr_feed(limit: int = 100, offset: int = 0, category: str = None, sort: 
                ppr.spam_mass,
                vc.category,
                fr.added_at,
-               COALESCE(MAX(fr.published_at), MAX(fr.added_at)) AS published_at
+               MAX(fr.published_at) AS published_at
         FROM feed_recommendations fr
         LEFT JOIN ppr_scores ppr ON ppr.video_id = fr.video_id
         LEFT JOIN video_categories vc ON vc.video_id = fr.video_id
@@ -1217,6 +1217,10 @@ def get_ppr_feed(limit: int = 100, offset: int = 0, category: str = None, sort: 
         AND (ar.rating IS NULL OR ar.rating > 1)
         AND (cr.rating IS NULL OR cr.rating > 1)
         AND wh.video_id IS NULL
+        AND NOT EXISTS (
+            SELECT 1 FROM feed_feedback ffb
+            WHERE ffb.video_id = fr.video_id AND ffb.feedback = -1
+        )
         AND NOT EXISTS (
             SELECT 1 FROM feed_filters ff
             WHERE (ff.filter_type = 'keyword' AND LOWER(fr.title) LIKE '%' || ff.match_value || '%')
@@ -1864,9 +1868,10 @@ def get_channel_browse_page(page: int = 1, per_page: int = 20,
 
     order_map = {
         'name':        's.channel_name COLLATE NOCASE ASC',
-        'last_upload': 'cs.last_upload_at DESC',
-        'rating':      'CAST(cr.rating AS INTEGER) DESC',
-        'video_count': 'cs.video_count DESC',
+        'last_upload': 'cs.last_upload_at DESC NULLS LAST',
+        'rating':      'CAST(cr.rating AS INTEGER) DESC NULLS LAST',
+        'rating_date': 'CAST(cr.rating AS INTEGER) DESC NULLS LAST, cs.last_upload_at DESC NULLS LAST',
+        'video_count': 'cs.video_count DESC NULLS LAST',
         'pattern':     'COALESCE(cs.pattern,"zzz") ASC',
     }
     order = order_map.get(sort, order_map['name'])

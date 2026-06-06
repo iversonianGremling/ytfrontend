@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import type { Storyboard } from '../types'
 import { fetchStoryboard, sbFrame, stripFrameIndices, timeToFrameIndex } from '../lib/storyboard'
@@ -87,6 +87,12 @@ export interface SeekBarWithPreviewProps {
   previewPosterUrl?: string | null
   /** Thin neutral track + white thumb (bottom music dock). Scrub preview only (no hover preview). */
   variant?: 'default' | 'musicDock' | 'transportChrome'
+  /** Chapter timestamps to render as tick marks on the bar; active chapter label appears in the hover tooltip. */
+  chapters?: Array<{ time: number; label: string }>
+  /** Low-quality concurrent video element for live seek-preview frames (storyboard fallback). */
+  previewVideoRef?: React.RefObject<HTMLVideoElement | null>
+  /** Fraction (0-1) of video buffered — rendered as a lighter track segment. */
+  bufferedPct?: number
 }
 
 export default function SeekBarWithPreview({
@@ -103,6 +109,9 @@ export default function SeekBarWithPreview({
   onScrubPreviewPortalHoverChange,
   previewPosterUrl = null,
   variant = 'default',
+  chapters,
+  previewVideoRef,
+  bufferedPct = 0,
 }: SeekBarWithPreviewProps) {
   const wrapRef = useRef<HTMLDivElement>(null)
   const portalHoverPropRef = useRef(onScrubPreviewPortalHoverChange)
@@ -115,6 +124,10 @@ export default function SeekBarWithPreview({
   const [sb, setSb] = useState<Storyboard | null>(null)
   const [hoverSec, setHoverSec] = useState<number | null>(null)
   const [anchor, setAnchor] = useState<{ left: number; top: number } | null>(null)
+  /** Always-mounted hidden video that stays loaded/seeked to previewTime (solves null-ref on conditional portal render). */
+  const hiddenVidRef = useRef<HTMLVideoElement | null>(null)
+  /** Video element rendered inside the tooltip portal for display. */
+  const tooltipVidRef = useRef<HTMLVideoElement | null>(null)
   /** Pointer position while dragging — preview follows the finger/cursor (mobile YouTube-style). */
   const [scrubClient, setScrubClient] = useState<{ x: number; y: number } | null>(null)
 
@@ -126,21 +139,32 @@ export default function SeekBarWithPreview({
   }, [isScrubbing])
 
   useEffect(() => {
-    let cancelled = false
-    const id = videoId
-    fetchStoryboard(id).then((story) => {
-      if (!cancelled) setSb(story)
+    const controller = new AbortController()
+    fetchStoryboard(videoId, controller.signal).then((story) => {
+      if (!controller.signal.aborted) setSb(story)
     })
-    return () => {
-      cancelled = true
-    }
+    return () => controller.abort()
   }, [videoId])
 
   const posterOk = Boolean(previewPosterUrl && previewPosterUrl.length > 0)
   const scrubbingForPreview = isScrubbing || scrubPointerActive
   const previewTime = scrubbingForPreview ? displayTime : hoverSec
   const dockScrubOnly = variant === 'musicDock'
-  const hasPosterOrSb = Boolean(sb || posterOk)
+  const hasPreviewVideo = Boolean(previewVideoRef && !sb && !dockScrubOnly)
+
+  // Keep both the hidden and tooltip preview videos seeked to previewTime.
+  // Only reads src from previewVideoRef — never seeks the Player's live lowQ element.
+  useEffect(() => {
+    const src = previewVideoRef?.current?.src
+    if (!src || previewTime == null || dockScrubOnly || sb) return
+    for (const vid of [hiddenVidRef.current, tooltipVidRef.current]) {
+      if (!vid) continue
+      if (vid.src !== src) { vid.src = src; vid.load() }
+      try { vid.currentTime = previewTime } catch { /* ignore */ }
+    }
+  }, [previewTime, previewVideoRef, sb, dockScrubOnly])
+
+  const hasPosterOrSb = Boolean(sb || posterOk || hasPreviewVideo)
   /** While scrubbing, show the tooltip even before storyboards resolve (skeleton strip). */
   const showThumb = Boolean(
     duration > 0
@@ -164,6 +188,10 @@ export default function SeekBarWithPreview({
   const previewLeftPct = duration > 0 && previewTime != null ? (previewTime / duration) * 100 : 0
   const frameIdx =
     sb && duration > 0 && previewTime != null ? timeToFrameIndex(sb, previewTime, duration) : 0
+  const activeChapter =
+    chapters && previewTime != null
+      ? [...chapters].reverse().find((ch) => ch.time <= previewTime!)
+      : null
 
   const followPointer = Boolean(scrubbingForPreview && scrubClient)
   const compactPreview = followPointer
@@ -238,10 +266,17 @@ export default function SeekBarWithPreview({
   }
 
   function handleRangePointerEnd(e: ReactPointerEvent<HTMLInputElement>) {
+    const wasTracking = draggingRef.current
     draggingRef.current = false
     setScrubPointerActive(false)
     releasePointerCaptureSafe(e.currentTarget)
     setScrubClient(null)
+    // Commit seek BEFORE endScrubbing — prevents onTimeUpdate from snapping displayTime
+    // back to the video's old position in the gap between state resets.
+    if (wasTracking) {
+      const t = timeFromClientX(e.clientX) ?? parseFloat(e.currentTarget.value)
+      if (Number.isFinite(t)) onSeekCommit(t)
+    }
     endScrubbing()
   }
 
@@ -318,8 +353,22 @@ export default function SeekBarWithPreview({
               </div>
             ) : sb ? (
               <StoryboardThumb sb={sb} frameIdx={frameIdx} compact={compactPreview} />
+            ) : hasPreviewVideo ? (
+              <video
+                ref={tooltipVidRef}
+                className="rounded-lg shadow-2xl ring-1 ring-white/10"
+                style={{ width: compactPreview ? 56 : 144, aspectRatio: '16/9', display: 'block', objectFit: 'cover' }}
+                muted
+                playsInline
+                preload="auto"
+              />
             ) : posterOk ? (
               <PosterThumb url={previewPosterUrl!} compact={compactPreview} />
+            ) : null}
+            {activeChapter ? (
+              <span className="max-w-[min(92vw,18rem)] self-center truncate rounded bg-black/75 px-2 py-0.5 text-center text-[11px] font-medium text-white/95 shadow-md">
+                {activeChapter.label}
+              </span>
             ) : null}
             <span
               className={`self-center rounded bg-black/80 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-white/95 shadow-md ${
@@ -336,6 +385,9 @@ export default function SeekBarWithPreview({
   return (
     <>
       {tooltip}
+      {hasPreviewVideo && (
+        <video ref={hiddenVidRef} style={{ display: 'none' }} muted playsInline preload="auto" />
+      )}
       <div
         ref={wrapRef}
         className={`relative flex w-full cursor-pointer items-center ${variant === 'transportChrome' ? 'py-0' : 'py-0'}`}
@@ -385,18 +437,20 @@ export default function SeekBarWithPreview({
             if (variant === 'musicDock') return
             if (!draggingRef.current && !scrubPointerActive) updateHoverFromClientX(e.clientX)
           }}
-          onMouseLeave={(e) => {
+          onMouseLeave={() => {
             if (variant === 'musicDock') return
             if (!draggingRef.current) setHoverSec(null)
           }}
           onPointerUp={handleRangePointerEnd}
           onPointerCancel={handleRangePointerEnd}
-          onLostPointerCapture={() => {
+          onLostPointerCapture={(e) => {
             capturedPointerIdRef.current = null
             if (!draggingRef.current) return
             draggingRef.current = false
             setScrubPointerActive(false)
             setScrubClient(null)
+            const t = parseFloat((e.currentTarget as HTMLInputElement).value)
+            if (Number.isFinite(t)) onSeekCommit(t)
             endScrubbing()
           }}
           onBlur={handleRangeBlur}
@@ -406,8 +460,18 @@ export default function SeekBarWithPreview({
           onChange={(e) => {
             onSeekCommit(parseFloat((e.target as HTMLInputElement).value))
           }}
-          style={{ '--progress': `${progressPct}%` } as CSSProperties}
+          style={{ '--progress': `${progressPct}%`, '--buffered': `${Math.max(progressPct, bufferedPct * 100).toFixed(2)}%` } as CSSProperties}
         />
+        {chapters && duration > 0
+          ? chapters.map((ch, i) => (
+              <div
+                key={i}
+                aria-hidden
+                className="pointer-events-none absolute top-1/2 z-[11] h-[10px] w-[2px] -translate-y-1/2 rounded-full bg-white/60"
+                style={{ left: `${(ch.time / duration) * 100}%` }}
+              />
+            ))
+          : null}
       </div>
     </>
   )

@@ -4,7 +4,7 @@ import os
 import httpx
 import yt_dlp
 from fastapi import APIRouter, HTTPException, Query, Request, Response
-from services.invidious_client import api_get
+from services.invidious_client import api_get, api_get_with_camoufox_fallback
 from services import ytdlp_service
 
 router = APIRouter()
@@ -212,7 +212,7 @@ async def channel(channel_id: str, page: int = Query(1)):
 @router.get("/video/{video_id}/recommendations")
 async def recommendations(video_id: str):
     try:
-        data = await api_get(f"/videos/{video_id}")
+        data = await api_get_with_camoufox_fallback(f"/videos/{video_id}")
         return _fix_thumbs(data.get("recommendedVideos", []))
     except Exception:
         pass
@@ -231,6 +231,7 @@ async def recommendations(video_id: str):
             if not vid_id:
                 continue
             thumbs = [{"quality": "medium", "url": t["url"]} for t in (v.get("thumbnails") or []) if t.get("url")]
+            ts = v.get("timestamp")
             result.append({
                 "videoId": vid_id,
                 "title": v.get("title") or vid_id,
@@ -239,6 +240,7 @@ async def recommendations(video_id: str):
                 "authorId": v.get("channel_id") or "",
                 "lengthSeconds": int(v.get("duration") or 0),
                 "viewCountText": str(v.get("view_count") or ""),
+                **({"published": int(ts)} if ts else {}),
             })
         return result
     except Exception as e:
@@ -275,13 +277,33 @@ async def subscriptions(request: Request):
         raise HTTPException(status_code=502, detail=str(e))
 
 
+@router.get("/video/{video_id}/storyboards/sprite")
+async def storyboard_sprite(video_id: str):
+    from services import storyboard_service
+    from fastapi.responses import FileResponse
+    sprite = storyboard_service._sprite_path(video_id)
+    if not os.path.exists(sprite):
+        raise HTTPException(status_code=404, detail="Sprite not generated yet")
+    return FileResponse(sprite, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=86400"})
+
+
 @router.get("/video/{video_id}/storyboards")
 async def storyboards(video_id: str):
+    # Try Invidious first
     try:
         data = await api_get(f"/storyboards/{video_id}")
-        return _fix_thumbs(data)
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=str(e))
+        fixed = _fix_thumbs(data)
+        boards = fixed if isinstance(fixed, list) else (fixed.get("storyboards") or fixed.get("storyboard") or [])
+        if boards:
+            return fixed
+    except Exception:
+        pass
+    # Fall back to generated sprite-sheet storyboard
+    from services import storyboard_service
+    meta = await storyboard_service.get_or_wait(video_id)
+    if meta:
+        return [meta]
+    raise HTTPException(status_code=404, detail="No storyboard available")
 
 
 @router.get("/playlists")

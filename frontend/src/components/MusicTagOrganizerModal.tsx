@@ -210,10 +210,10 @@ function InlineEditorForm({
   onCancel: () => void
 }) {
   return (
-    <div className="rounded-[14px] bg-bg-1/85 p-2 ring-1 ring-border/70">
+    <div className="rounded-panel bg-bg-1/85 p-2 ring-1 ring-border/70">
       <input
         ref={inputRef as React.LegacyRef<HTMLInputElement>}
-        className="w-full rounded-[10px] bg-transparent px-2 py-1 text-[12px] outline-none placeholder:text-text-3"
+        className="w-full rounded-card bg-transparent px-2 py-1 text-[12px] outline-none placeholder:text-text-3"
         value={name}
         onChange={(event) => onChange(event.target.value)}
         placeholder={placeholder}
@@ -237,7 +237,7 @@ function InlineEditorForm({
         </button>
         <button
           type="button"
-          className="rounded-full bg-accent px-2.5 py-1 text-[11px] text-white transition-colors hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-50"
+          className="rounded-full bg-accent px-2.5 py-1 text-[11px] text-on-accent transition-colors hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-50"
           disabled={busy || name.trim().length === 0}
           onClick={onSubmit}
         >
@@ -318,7 +318,7 @@ function TagTreeItem({
           }
         }}
         className={[
-          'relative flex items-center gap-2 rounded-[13px] px-2.5 py-1.5 transition-colors',
+          'relative flex items-center gap-2 rounded-card px-2.5 py-1.5 transition-colors',
           selected ? 'bg-accent/10 ring-1 ring-accent/35' : 'bg-bg-3/48 hover:bg-bg-3/70',
           draggedTagId === node.id ? 'opacity-55' : '',
           activeDrop === 'inside' ? 'ring-1 ring-accent/45' : '',
@@ -935,7 +935,7 @@ export default function MusicTagOrganizerModal({
         <button
           type="button"
           className={[
-            'mt-2 flex h-9 w-full items-center justify-center gap-1 rounded-[12px] border border-dashed bg-bg-1/55 px-3 text-[11px] text-text-2 transition-colors',
+            'mt-2 flex h-9 w-full items-center justify-center gap-1 rounded-card border border-dashed bg-bg-1/55 px-3 text-[11px] text-text-2 transition-colors',
             createDropActive ? 'border-accent/55 text-text' : 'border-border/70 hover:border-accent/35 hover:text-text',
           ].join(' ')}
           disabled={busy}
@@ -984,7 +984,7 @@ export default function MusicTagOrganizerModal({
         if (event.target === event.currentTarget) onClose()
       }}
     >
-      <div className="relative flex h-[min(88vh,860px)] w-[min(1500px,97vw)] flex-col overflow-hidden rounded-[28px] border border-border bg-bg-2 shadow-[0_24px_80px_rgba(0,0,0,0.45)]">
+      <div className="relative flex h-[min(88vh,860px)] w-[min(1500px,97vw)] flex-col overflow-hidden rounded-sheet border border-border bg-bg-2 shadow-[0_24px_80px_rgba(0,0,0,0.45)]">
         <div className="flex items-start justify-between gap-4 border-b border-border/80 px-5 py-4">
           <div className="min-w-0">
             <p className="text-[10px] uppercase tracking-[0.2em] text-text-2">Tags</p>
@@ -1015,7 +1015,7 @@ export default function MusicTagOrganizerModal({
                 <section
                   key={`slot-${slotIndex}-${group?.id ?? 'empty'}`}
                   className={[
-                    'flex min-h-0 flex-col rounded-[22px] border bg-bg-3/35',
+                    'flex min-h-0 flex-col rounded-sheet border bg-bg-3/35',
                     groupDropActive ? 'border-accent/45 ring-1 ring-accent/25' : 'border-border/80',
                   ].join(' ')}
                 >
@@ -1058,7 +1058,7 @@ export default function MusicTagOrganizerModal({
                           </button>
 
                           {openGroupMenuSlot === slotIndex ? (
-                            <div className="absolute left-0 top-full z-20 mt-2 w-[280px] rounded-[16px] border border-border bg-bg-2 p-2 shadow-[0_18px_40px_rgba(0,0,0,0.35)]">
+                            <div className="absolute left-0 top-full z-20 mt-2 w-[280px] rounded-panel border border-border bg-bg-2 p-2 shadow-[0_18px_40px_rgba(0,0,0,0.35)]">
                               <div className="max-h-[260px] overflow-y-auto">
                                 {groupList.map((option) => {
                                   const selected = group?.id === option.id
@@ -1068,7 +1068,7 @@ export default function MusicTagOrganizerModal({
                                       key={option.id}
                                       type="button"
                                       className={[
-                                        'flex w-full items-center justify-between gap-3 rounded-[12px] px-3 py-2 text-left transition-colors',
+                                        'flex w-full items-center justify-between gap-3 rounded-card px-3 py-2 text-left transition-colors',
                                         selected ? 'bg-accent/10 text-text' : 'text-text-2 hover:bg-bg-1/70 hover:text-text',
                                       ].join(' ')}
                                       disabled={busy}
@@ -1090,7 +1090,7 @@ export default function MusicTagOrganizerModal({
 
                               <button
                                 type="button"
-                                className="mt-2 flex w-full items-center gap-2 rounded-[12px] bg-bg-1/80 px-3 py-2 text-[12px] text-text-2 transition-colors hover:bg-bg-1 hover:text-text"
+                                className="mt-2 flex w-full items-center gap-2 rounded-card bg-bg-1/80 px-3 py-2 text-[12px] text-text-2 transition-colors hover:bg-bg-1 hover:text-text"
                                 disabled={busy}
                                 onClick={() => openCreateGroup(slotIndex)}
                               >
@@ -1118,7 +1118,7 @@ export default function MusicTagOrganizerModal({
                               type="button"
                               className={[
                                 'rounded-full px-2 py-1 text-[10px] transition-colors',
-                                mergeEnabled ? 'bg-accent text-white' : 'bg-bg-1/75 text-text-2 hover:bg-bg-1 hover:text-text',
+                                mergeEnabled ? 'bg-accent text-on-accent' : 'bg-bg-1/75 text-text-2 hover:bg-bg-1 hover:text-text',
                               ].join(' ')}
                               disabled={busy}
                               onClick={() => setMergeMode((current) => ({ ...current, [group.id]: !current[group.id] }))}
@@ -1191,7 +1191,7 @@ export default function MusicTagOrganizerModal({
                               />
                             ))
                           ) : (
-                            <div className="rounded-[14px] bg-bg-1/55 px-4 py-5 text-[12px] text-text-2">
+                            <div className="rounded-panel bg-bg-1/55 px-4 py-5 text-[12px] text-text-2">
                               No tags in this meta-tag yet.
                             </div>
                           )}
@@ -1202,7 +1202,7 @@ export default function MusicTagOrganizerModal({
                     </div>
                   ) : (
                     <div className="flex min-h-0 flex-1 items-center justify-center px-4 py-3">
-                      <div className="w-full rounded-[16px] bg-bg-1/55 px-4 py-5 text-center">
+                      <div className="w-full rounded-panel bg-bg-1/55 px-4 py-5 text-center">
                         <p className="text-[12px] font-medium text-text">Choose a meta-tag</p>
                         <p className="mt-1 text-[11px] leading-5 text-text-2">
                           Click the name above to switch this column, or use `+ New meta-tag` from that dropdown.
@@ -1241,7 +1241,7 @@ export default function MusicTagOrganizerModal({
 
         {pickerSourceTag ? (
           <div className="absolute inset-0 flex items-center justify-center bg-black/45 p-6">
-            <div className="w-[min(520px,92vw)] rounded-[24px] border border-border bg-bg-2 shadow-[0_18px_56px_rgba(0,0,0,0.4)]">
+            <div className="w-[min(520px,92vw)] rounded-sheet border border-border bg-bg-2 shadow-[0_18px_56px_rgba(0,0,0,0.4)]">
               <div className="flex items-start justify-between gap-4 border-b border-border/80 px-4 py-4">
                 <div className="min-w-0">
                   <p className="text-[10px] uppercase tracking-[0.18em] text-text-2">
@@ -1267,14 +1267,14 @@ export default function MusicTagOrganizerModal({
                   placeholder={pickerIsMerge ? 'Search tags to merge into…' : 'Search tags or meta-tag roots…'}
                   disabled={busy}
                 />
-                <div className="mt-3 max-h-[48vh] overflow-y-auto rounded-[18px] border border-border/80 bg-bg-3/35 p-2">
+                <div className="mt-3 max-h-[48vh] overflow-y-auto rounded-panel border border-border/80 bg-bg-3/35 p-2">
                   {filteredPickerTargets.length > 0 ? (
                     <div className="flex flex-col gap-1.5">
                       {filteredPickerTargets.slice(0, 80).map((target) => (
                         <button
                           key={target.key}
                           type="button"
-                          className="rounded-[14px] border border-transparent bg-bg-2/55 px-3 py-2 text-left text-[12px] text-text-2 transition-colors hover:border-accent/25 hover:text-text"
+                          className="rounded-panel border border-transparent bg-bg-2/55 px-3 py-2 text-left text-[12px] text-text-2 transition-colors hover:border-accent/25 hover:text-text"
                           disabled={busy}
                           onClick={() => void handlePickerTargetSelect(target)}
                         >
@@ -1295,7 +1295,7 @@ export default function MusicTagOrganizerModal({
         ) : null}
 
         {error ? (
-          <div className="pointer-events-none absolute bottom-20 right-5 max-w-sm rounded-[18px] border border-rose-400/30 bg-rose-500/10 px-4 py-3 text-[12px] text-rose-200 shadow-[0_16px_36px_rgba(0,0,0,0.32)]">
+          <div className="pointer-events-none absolute bottom-20 right-5 max-w-sm rounded-panel border border-rose-400/30 bg-rose-500/10 px-4 py-3 text-[12px] text-rose-200 shadow-[0_16px_36px_rgba(0,0,0,0.32)]">
             {error}
           </div>
         ) : null}

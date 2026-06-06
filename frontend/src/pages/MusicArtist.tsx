@@ -1,15 +1,42 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { EmptyState } from '../components/PageChrome'
-import RatingControl from '../components/RatingControl'
+import AlbumStarRating from '../components/AlbumStarRating'
 import { api } from '../lib/api'
-import { formatMusicCompactCount, musicAlbumPath, musicArtistPath } from '../lib/musicNavigation'
+import { effectiveAlbumRuntimeSeconds, formatMusicCompactCount, formatMusicDuration, musicAlbumPath, musicArtistPath } from '../lib/musicNavigation'
 import { MUSIC_AUTO_FOLLOW_MIN_RATING } from '../lib/musicFollow'
 import type { FollowedArtist, MusicAlbumGroup, MusicArtistDetailResponse, MusicArtistMatch } from '../types'
 
 function sourceBadgeLabel(value?: string) {
   if (!value) return ''
   return value[0].toUpperCase() + value.slice(1)
+}
+
+/** Best album art when the catalog has no artist photo: library listens, then rating, then popularity signals. */
+function pickArtistAvatarAlbumCover(albums: MusicAlbumGroup[]): string | undefined {
+  const withCover = albums.filter((a) => (a.cover_art || '').trim())
+  if (!withCover.length) return undefined
+
+  const sorted = [...withCover].sort((a, b) => {
+    const lib = (b.library_score ?? 0) - (a.library_score ?? 0)
+    if (Math.abs(lib) > 1e-9) return lib
+
+    const rat = (b.rating ?? 0) - (a.rating ?? 0)
+    if (rat !== 0) return rat
+
+    const yt = (b.youtube_popularity ?? 0) - (a.youtube_popularity ?? 0)
+    if (yt !== 0) return yt
+
+    const pv = (b.primary_video_view_count ?? 0) - (a.primary_video_view_count ?? 0)
+    if (pv !== 0) return pv
+
+    const pop = (b.popularity_score ?? 0) - (a.popularity_score ?? 0)
+    if (Math.abs(pop) > 1e-9) return pop
+
+    return (b.default_score ?? 0) - (a.default_score ?? 0)
+  })
+
+  return sorted[0]?.cover_art?.trim() || undefined
 }
 
 function bandcampSearchUrl(query: string) {
@@ -30,6 +57,15 @@ function ArtistMerchCartIcon({ className = 'h-[18px] w-[18px]' }: { className?: 
         strokeLinecap="round"
         strokeLinejoin="round"
       />
+    </svg>
+  )
+}
+
+/** Bandcamp “B” mark (same path as `MusicAlbum` / player). */
+function BandcampIcon({ className = 'h-[18px] w-[18px]' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} fill="currentColor" aria-hidden="true">
+      <path d="M0 18.75 7.437 5.25H24l-7.438 13.5z" />
     </svg>
   )
 }
@@ -117,6 +153,7 @@ function AlbumCard({
     ? `${album.source_count} sources`
     : (album.sources?.join(' · ') || album.source || null)
   const viewCountLabel = formatViewCount(album.primary_video_view_count)
+  const runtimeSec = effectiveAlbumRuntimeSeconds(album)
 
   return (
     <article
@@ -153,9 +190,9 @@ function AlbumCard({
         <div className="mt-0.5 flex flex-wrap gap-1 text-[10px] text-text-2">
           {album.year ? <span className="rounded-full border border-border px-1.5 py-0.5">{album.year}</span> : null}
           {album.track_count ? <span className="rounded-full border border-border px-1.5 py-0.5">{album.track_count} tr</span> : null}
+          {runtimeSec != null ? <span className="rounded-full border border-border px-1.5 py-0.5">{formatMusicDuration(runtimeSec)}</span> : null}
           {sourceLabel ? <span className="rounded-full border border-border px-1.5 py-0.5">{sourceLabel}</span> : null}
           {viewCountLabel ? <span className="rounded-full border border-border px-1.5 py-0.5">{viewCountLabel}</span> : null}
-          {album.rating != null ? <span className="rounded-full border border-accent/30 bg-accent/12 px-1.5 py-0.5 text-accent">{album.rating}/10</span> : null}
         </div>
       </div>
 
@@ -181,14 +218,12 @@ function AlbumCard({
             </a>
           ) : null}
         </div>
-        <RatingControl
+        <AlbumStarRating
           rating={album.rating ?? null}
           loading={ratingBusy}
           onChange={(value) => onRate(album, value)}
-          title={album.rating != null ? `Album rated ${album.rating}/10` : 'Rate this album'}
           size="sm"
-          direction="up"
-          className="z-20 flex-shrink-0"
+          className={`z-20 flex-shrink-0 ${ratingBusy ? 'opacity-60' : ''}`}
         />
       </div>
     </article>
@@ -242,6 +277,10 @@ export default function MusicArtist() {
 
   const artist = data?.artist
   const latestReleaseTitle = followedArtist?.last_release_title || ''
+  const avatarAlbumCover = useMemo(
+    () => pickArtistAvatarAlbumCover(data?.albums ?? []),
+    [data?.albums],
+  )
 
   useEffect(() => {
     if (!artist?.name) {
@@ -366,20 +405,10 @@ export default function MusicArtist() {
   return (
     <div className="page-container">
       {autoFollowToast && (
-        <div className="fixed bottom-6 left-1/2 z-[999] -translate-x-1/2 rounded-full border border-emerald-400/30 bg-[rgba(8,12,22,0.92)] px-4 py-2 text-[13px] font-medium text-emerald-300 shadow-lg backdrop-blur-sm">
+        <div className="fixed bottom-6 left-1/2 z-[999] -translate-x-1/2 rounded-full border border-emerald-400/30 bg-bg-2/92 px-4 py-2 text-[13px] font-medium text-emerald-300 shadow-lg backdrop-blur-sm">
           {autoFollowToast}
         </div>
       )}
-      <div className="mb-5 flex items-center gap-3">
-        <button type="button" className="secondary px-3 py-2 text-[12px]" onClick={() => navigate(-1)}>
-          ← Back
-        </button>
-        <div className="min-w-0">
-          <p className="text-[10px] uppercase tracking-[0.2em] text-text-2">Artist</p>
-          <p className="truncate text-sm font-semibold text-text">{artist?.name || artistName}</p>
-        </div>
-      </div>
-
       {loading && !data ? <div className="spinner">Loading artist…</div> : null}
       {error ? <div className="error-box">{error}</div> : null}
 
@@ -393,12 +422,24 @@ export default function MusicArtist() {
 
       {artist ? (
         <>
-          <section className="relative overflow-hidden border border-border bg-[linear-gradient(180deg,rgba(44,120,79,0.96),rgba(15,21,34,0.98)_58%,rgba(9,12,20,1))] shadow-[0_22px_56px_rgba(0,0,0,0.26)]">
+          <section className="relative -mx-3 overflow-hidden border-x-0 border-y border-border sm:-mx-4 lg:-mx-5 bg-[linear-gradient(180deg,rgba(44,120,79,0.96),rgba(15,21,34,0.98)_58%,rgba(9,12,20,1))] shadow-[0_22px_56px_rgba(0,0,0,0.26)]">
+            <button
+              type="button"
+              className="absolute left-3 top-3 z-20 border-0 bg-transparent p-1.5 text-white/75 shadow-[0_1px_12px_rgba(0,0,0,0.35)] transition-colors hover:text-white"
+              onClick={() => navigate(-1)}
+              aria-label="Go back"
+            >
+              <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <polyline points="15,18 9,12 15,6" />
+              </svg>
+            </button>
             <div className="absolute inset-x-0 top-0 h-40 bg-[radial-gradient(circle_at_top_left,rgba(255,255,255,0.22),transparent_45%)]" />
-            <div className="relative flex flex-col gap-5 p-5 md:flex-row md:items-end md:gap-6 md:p-7">
+            <div className="relative flex flex-col gap-5 p-5 pt-12 md:flex-row md:items-end md:gap-6 md:p-7 md:pt-14">
               <div className="relative h-36 w-36 flex-shrink-0 overflow-hidden rounded-full border border-white/10 bg-black/20 shadow-[0_24px_48px_rgba(0,0,0,0.3)] md:h-44 md:w-44">
                 {artist.image ? (
                   <img src={artist.image} alt={artist.name} className="h-full w-full object-cover" loading="lazy" />
+                ) : avatarAlbumCover ? (
+                  <img src={avatarAlbumCover} alt="" className="h-full w-full object-cover" loading="lazy" />
                 ) : (
                   <div className="flex h-full w-full items-center justify-center text-5xl text-white/70">♪</div>
                 )}
@@ -418,7 +459,7 @@ export default function MusicArtist() {
                     className={`rounded-full px-4 py-2 text-[12px] font-semibold transition-colors ${
                       followedArtist
                         ? 'border border-white/18 bg-black/24 text-white/92 hover:border-white/32 hover:text-white'
-                        : 'border border-accent bg-transparent text-accent hover:bg-accent hover:text-white'
+                        : 'border border-accent bg-transparent text-accent hover:bg-accent hover:text-on-accent'
                     }`}
                     onClick={() => {
                       void handleFollowToggle()
@@ -450,9 +491,11 @@ export default function MusicArtist() {
                     href={bandcampSearchUrl(artist.name)}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="rounded-full border border-white/15 bg-black/18 px-4 py-2 text-[12px] font-semibold text-white/90 transition-colors hover:border-white/25 hover:bg-white/10 hover:text-white"
+                    className={ARTIST_MERCH_ICON_BTN}
+                    title="Search on Bandcamp"
+                    aria-label="Search on Bandcamp"
                   >
-                    Bandcamp
+                    <BandcampIcon />
                   </a>
                   <a
                     href={artistMerchSearchUrl(artist.name)}
@@ -466,7 +509,7 @@ export default function MusicArtist() {
                   </a>
                 </div>
                 {followedArtist ? (
-                  <div className="mt-5 rounded-[20px] border border-white/12 bg-black/20 px-4 py-3 text-[12px] text-white/78 shadow-[0_14px_34px_rgba(0,0,0,0.18)]">
+                  <div className="mt-5 rounded-sheet border border-white/12 bg-black/20 px-4 py-3 text-[12px] text-white/78 shadow-[0_14px_34px_rgba(0,0,0,0.18)]">
                     <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-white/48">Release radar</p>
                     <p className="mt-1 text-[14px] font-semibold text-white">
                       {latestReleaseTitle || 'Waiting for the first tracked release'}

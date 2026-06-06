@@ -9,6 +9,19 @@ import yt_dlp
 
 logger = logging.getLogger("ytdlp")
 
+
+def _cookie_opts() -> dict:
+    """Return yt-dlp cookie options from env vars, empty dict if none configured."""
+    opts: dict = {}
+    cookie_file = os.getenv("YTDLP_COOKIES_FILE")
+    if cookie_file:
+        opts["cookiefile"] = cookie_file
+    browser = os.getenv("YTDLP_COOKIES_FROM_BROWSER")
+    if browser and not cookie_file:
+        opts["cookiesfrombrowser"] = (browser,)
+    return opts
+
+
 # ── Warm-worker pool ───────────────────────────────────────────────────────────
 
 _WORKER_COUNT = int(os.getenv("YTDLP_WORKERS", "3"))
@@ -173,6 +186,7 @@ def _extract(video_id: str) -> dict:
             "no_warnings": True,
             "skip_download": True,
             "js_runtimes": {"node": {}},
+            **_cookie_opts(),
         }) as ydl:
             info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
             fmts = info.get("formats", [])

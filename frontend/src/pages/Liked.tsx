@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../lib/api'
 import VideoCard from '../components/VideoCard'
+import CardActions from '../components/CardActions'
 import type { LikedItem, InvidiousVideo } from '../types'
 import { EmptyState, PageHero, SectionCard, SegmentedBar } from '../components/PageChrome'
 
@@ -102,6 +103,7 @@ export default function Liked({ embedded = false, sort, onSortChange }: LikedPro
               <VideoCard
                 video={toVideoCard(item)}
                 onPlay={() => navigate(`/watch?v=${item.video_id}`)}
+                actionBar={<CardActions video={{ videoId: item.video_id, title: item.title }} />}
               />
               <div className="flex items-center justify-end gap-2">
                 <span className={`self-start rounded-full px-2.5 py-1 text-[11px] font-semibold ${ratingColor(item.rating)}`}>

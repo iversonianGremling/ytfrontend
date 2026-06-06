@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { dismissedFeedVideoIds } from '../lib/feedDismissed'
 import type { QueueItem, QueueSource } from '../types'
 
 type RepeatMode = 'off' | 'all' | 'one'
@@ -56,7 +57,10 @@ export const useQueueStore = create<QueueState>((set, get) => ({
   goToNext: () => {
     const { queue, queueIndex, repeatMode } = get()
     if (repeatMode === 'one') return
-    const next = queueIndex + 1
+    let next = queueIndex + 1
+    while (next < queue.length && dismissedFeedVideoIds.has(queue[next].videoId)) {
+      next++
+    }
     if (next < queue.length) {
       set({ queueIndex: next })
     } else if (repeatMode === 'all' && queue.length > 0) {

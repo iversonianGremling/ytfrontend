@@ -1,14 +1,9 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../lib/api'
-import { formatMusicDuration, musicAlbumLookupPath, musicArtistPath } from '../lib/musicNavigation'
+import { musicAlbumLookupPath, musicArtistPath } from '../lib/musicNavigation'
 import { usePlayerStore } from '../stores/player'
 import type { MusicStatsResponse, MusicTopTrackStat, MusicTopArtistStat, MusicTopAlbumStat } from '../types'
-
-function fmtDate(ts?: number) {
-  if (!ts) return ''
-  return new Date(ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
-}
 
 function fmtTime(ts?: number) {
   if (!ts) return ''
@@ -24,9 +19,9 @@ function TrackRow({ track, rank, max }: { track: MusicTopTrackStat; rank: number
     <div className="group flex items-center gap-3 border-b border-border/50 px-4 py-3 last:border-0 hover:bg-bg-3/40">
       <span className="w-6 flex-shrink-0 text-right text-[12px] font-medium text-text-2">{rank}</span>
       {track.thumbnail ? (
-        <img src={track.thumbnail} alt="" className="h-10 w-10 flex-shrink-0 rounded-[8px] object-cover" loading="lazy" />
+        <img src={track.thumbnail} alt="" className="h-10 w-10 flex-shrink-0 rounded-control object-cover" loading="lazy" />
       ) : (
-        <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-[8px] bg-bg-3 text-xl text-text-2">♪</div>
+        <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-control bg-bg-3 text-xl text-text-2">♪</div>
       )}
       <div className="min-w-0 flex-1">
         <button
@@ -111,9 +106,9 @@ function AlbumRow({ album, rank, max }: { album: MusicTopAlbumStat; rank: number
     >
       <span className="w-6 flex-shrink-0 text-right text-[12px] font-medium text-text-2">{rank}</span>
       {album.thumbnail ? (
-        <img src={album.thumbnail} alt="" className="h-10 w-10 flex-shrink-0 rounded-[8px] object-cover" loading="lazy" />
+        <img src={album.thumbnail} alt="" className="h-10 w-10 flex-shrink-0 rounded-control object-cover" loading="lazy" />
       ) : (
-        <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-[8px] bg-bg-3 text-xl text-text-2">♫</div>
+        <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-control bg-bg-3 text-xl text-text-2">♫</div>
       )}
       <div className="min-w-0 flex-1">
         <p className="truncate text-[14px] font-medium text-text hover:underline">{album.title}</p>
@@ -159,8 +154,8 @@ export default function MusicStats() {
   const totalAlbums = stats.top_albums.length
 
   const tabClass = (active: boolean) => active
-    ? 'rounded-[12px] border border-border/80 bg-bg-3 px-4 py-2 text-[13px] font-semibold text-text shadow-[0_10px_24px_rgba(0,0,0,0.18)]'
-    : 'rounded-[12px] border border-transparent bg-transparent px-4 py-2 text-[13px] font-semibold text-text-2 hover:border-border/70 hover:bg-bg-3/70 hover:text-text'
+    ? 'rounded-card border border-border/80 bg-bg-3 px-4 py-2 text-[13px] font-semibold text-text shadow-[0_10px_24px_rgba(0,0,0,0.18)]'
+    : 'rounded-card border border-transparent bg-transparent px-4 py-2 text-[13px] font-semibold text-text-2 hover:border-border/70 hover:bg-bg-3/70 hover:text-text'
 
   return (
     <div className="page-container">
@@ -179,7 +174,7 @@ export default function MusicStats() {
             ? { label: 'Last listened', value: stats.recent_seed.track, sub: fmtTime(stats.recent_seed.last_played) }
             : null,
         ].filter(Boolean).map((item) => (
-          <div key={item!.label} className="rounded-[18px] border border-border bg-bg-2/82 p-4">
+          <div key={item!.label} className="rounded-panel border border-border bg-bg-2/82 p-4">
             <p className="text-[10px] uppercase tracking-[0.16em] text-text-2">{item!.label}</p>
             <p className="mt-1 truncate text-[20px] font-semibold tracking-[-0.02em] text-text">{item!.value}</p>
             {item!.sub ? <p className="mt-0.5 text-[11px] text-text-2">{item!.sub}</p> : null}
@@ -192,7 +187,7 @@ export default function MusicStats() {
         <section className="mb-8">
           <h2 className="mb-3 text-[18px] font-semibold tracking-[-0.02em] text-text">Last Signal Track</h2>
           <div
-            className="flex cursor-pointer items-center gap-4 rounded-[18px] border border-border bg-bg-2/82 p-4 transition-colors hover:border-accent/35"
+            className="flex cursor-pointer items-center gap-4 rounded-panel border border-border bg-bg-2/82 p-4 transition-colors hover:border-accent/35"
             onClick={() => activatePlayer(stats.recent_seed!.video_id, {
               title: stats.recent_seed!.track,
               track: stats.recent_seed!.track,
@@ -204,9 +199,9 @@ export default function MusicStats() {
             })}
           >
             {stats.recent_seed.thumbnail ? (
-              <img src={stats.recent_seed.thumbnail} alt="" className="h-16 w-16 flex-shrink-0 rounded-[12px] object-cover" />
+              <img src={stats.recent_seed.thumbnail} alt="" className="h-16 w-16 flex-shrink-0 rounded-card object-cover" />
             ) : (
-              <div className="flex h-16 w-16 flex-shrink-0 items-center justify-center rounded-[12px] bg-bg-3 text-3xl text-text-2">♪</div>
+              <div className="flex h-16 w-16 flex-shrink-0 items-center justify-center rounded-card bg-bg-3 text-3xl text-text-2">♪</div>
             )}
             <div className="min-w-0 flex-1">
               <p className="truncate text-[16px] font-semibold text-text">{stats.recent_seed.track}</p>
@@ -250,7 +245,7 @@ export default function MusicStats() {
                       }
                     }}
                   >
-                    {rec.thumbnail ? <img src={rec.thumbnail} alt="" className="h-5 w-5 rounded-full object-cover" /> : null}
+                    {rec.thumbnail ? <img src={rec.thumbnail} alt="" className="h-5 w-5 rounded-full object-cover" loading="lazy" /> : null}
                     <span className="truncate max-w-[140px]">{rec.track || rec.title}</span>
                   </button>
                 ))}
@@ -261,7 +256,7 @@ export default function MusicStats() {
       ) : null}
 
       {/* Top lists */}
-      <div className="mb-4 flex items-center gap-1 rounded-[18px] border border-border/80 bg-bg-2/80 p-1 w-fit">
+      <div className="mb-4 flex items-center gap-1 rounded-panel border border-border/80 bg-bg-2/80 p-1 w-fit">
         {([['tracks', 'Top Tracks'], ['artists', 'Top Artists'], ['albums', 'Top Albums']] as const).map(([id, label]) => (
           <button key={id} type="button" className={tabClass(activeSection === id)} onClick={() => setActiveSection(id)}>
             {label}
@@ -270,7 +265,7 @@ export default function MusicStats() {
       </div>
 
       {activeSection === 'tracks' ? (
-        <section className="overflow-hidden rounded-[18px] border border-border bg-bg-2/82">
+        <section className="overflow-hidden rounded-panel border border-border bg-bg-2/82">
           {stats.top_tracks.length === 0 ? (
             <p className="p-6 text-[14px] text-text-2">No track play history yet.</p>
           ) : stats.top_tracks.map((t, i) => (
@@ -280,7 +275,7 @@ export default function MusicStats() {
       ) : null}
 
       {activeSection === 'artists' ? (
-        <section className="overflow-hidden rounded-[18px] border border-border bg-bg-2/82">
+        <section className="overflow-hidden rounded-panel border border-border bg-bg-2/82">
           {stats.top_artists.length === 0 ? (
             <p className="p-6 text-[14px] text-text-2">No artist play history yet.</p>
           ) : stats.top_artists.map((a, i) => (
@@ -290,7 +285,7 @@ export default function MusicStats() {
       ) : null}
 
       {activeSection === 'albums' ? (
-        <section className="overflow-hidden rounded-[18px] border border-border bg-bg-2/82">
+        <section className="overflow-hidden rounded-panel border border-border bg-bg-2/82">
           {stats.top_albums.length === 0 ? (
             <p className="p-6 text-[14px] text-text-2">No album play history yet.</p>
           ) : stats.top_albums.map((a, i) => (

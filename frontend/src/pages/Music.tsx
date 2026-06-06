@@ -4,10 +4,11 @@ import { createPortal } from 'react-dom'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../lib/api'
 import { autoFollowArtistAfterAlbumRating, MUSIC_AUTO_FOLLOW_MIN_RATING } from '../lib/musicFollow'
-import { musicAlbumLookupPath, musicAlbumPath, musicArtistPath } from '../lib/musicNavigation'
+import { effectiveAlbumRuntimeSeconds, formatMusicDuration, musicAlbumLookupPath, musicAlbumPath, musicArtistPath } from '../lib/musicNavigation'
 import RatingControl from '../components/RatingControl'
 import VideoOrganizerButton from '../components/VideoOrganizerButton'
 import { useQueueStore } from '../stores/queue'
+import { unlockAutoplay } from '../components/Player'
 import { usePlayerStore } from '../stores/player'
 import { useMusicPanel } from '../stores/musicPanel'
 import type {
@@ -31,6 +32,18 @@ import type {
 } from '../types'
 import { EmptyState } from '../components/PageChrome'
 import MusicTagOrganizerModal from '../components/MusicTagOrganizerModal'
+import type { MusicSearchResponse } from '../types'
+
+const searchCache = new Map<string, MusicSearchResponse>()
+
+async function cachedMusicSearch(q: string, page: number): Promise<MusicSearchResponse> {
+  const key = `${q}\x00${page}`
+  const hit = searchCache.get(key)
+  if (hit) return hit
+  const data = await api.musicSearch(q, page)
+  searchCache.set(key, data)
+  return data
+}
 
 function MusicBadge({ result }: { result: MusicSearchResult }) {
   const searchMatch = result.search_match
@@ -211,7 +224,7 @@ function MusicArtistHero({ artist }: { artist: MusicArtistMatch }) {
   const sourceLabel = artist.source ? artist.source[0].toUpperCase() + artist.source.slice(1) : 'Music API'
 
   return (
-    <section className="mb-6 overflow-hidden border border-border bg-[radial-gradient(circle_at_top_left,rgba(255,255,255,0.14),transparent_42%),linear-gradient(140deg,rgba(43,116,78,0.92),rgba(11,16,28,0.98)_62%)]">
+    <section className="mb-6 overflow-hidden border border-border bg-[radial-gradient(circle_at_top_left,rgba(255,255,255,0.10),transparent_42%),linear-gradient(140deg,rgba(244,114,182,0.22),rgba(22,22,26,0.98)_62%)]">
       <div className="flex flex-col gap-4 p-4 md:flex-row md:items-center md:gap-6 md:p-5">
         <div className="relative h-28 w-28 flex-shrink-0 overflow-hidden border border-white/10 bg-bg-3 md:h-36 md:w-36">
           {artist.image ? (
@@ -250,39 +263,6 @@ function sourceBadgeLabel(value?: string) {
   return value[0].toUpperCase() + value.slice(1)
 }
 
-function trackMatchServices(match: MusicTrackMatch) {
-  const raw = match.sources?.length ? match.sources : match.source ? [match.source] : []
-  const labels = [...new Set(raw.map((s) => sourceBadgeLabel(s)).filter(Boolean))]
-  return labels
-}
-
-function FollowedArtistCard({ artist }: { artist: FollowedArtist }) {
-  const navigate = useNavigate()
-
-  return (
-    <button
-      type="button"
-      className="group flex w-full flex-col items-start overflow-hidden border border-border bg-bg-2/88 p-4 text-left shadow-[0_10px_28px_rgba(0,0,0,0.16)] transition-colors hover:border-accent/35"
-      onClick={() => navigate(musicArtistPath(artist.artist_name))}
-    >
-      <div className="relative h-20 w-20 overflow-hidden rounded-full border border-white/10 bg-bg-3 shadow-[0_14px_28px_rgba(0,0,0,0.22)]">
-        {artist.image ? (
-          <img src={artist.image} alt={artist.artist_name} className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]" loading="lazy" />
-        ) : (
-          <div className="flex h-full w-full items-center justify-center text-3xl text-text-2">♪</div>
-        )}
-      </div>
-      <p className="mt-4 line-clamp-2 text-[15px] font-semibold leading-[1.3] text-text">{artist.artist_name}</p>
-      <p className="mt-1 line-clamp-2 min-h-[2.7em] text-[11px] leading-[1.35] text-text-2">
-        {artist.last_release_title || 'Following for release alerts'}
-      </p>
-      <div className="mt-3 flex flex-wrap gap-1.5 text-[10px] text-text-2">
-        {artist.last_release_source ? <span className="rounded-full border border-border px-2 py-0.5">{sourceBadgeLabel(artist.last_release_source)}</span> : null}
-      </div>
-    </button>
-  )
-}
-
 function ReleaseRadarCard({ release }: { release: ArtistReleaseEvent }) {
   const navigate = useNavigate()
   const albumUrl = musicAlbumLookupPath(release.title, release.artist_name)
@@ -297,7 +277,7 @@ function ReleaseRadarCard({ release }: { release: ArtistReleaseEvent }) {
           else navigate(musicArtistPath(release.artist_name))
         }}
       >
-        <div className="relative h-20 w-20 flex-shrink-0 overflow-hidden rounded-[18px] bg-bg-3">
+        <div className="relative h-20 w-20 flex-shrink-0 overflow-hidden rounded-panel bg-bg-3">
           {release.cover_art ? (
             <img src={release.cover_art} alt="" className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]" loading="lazy" />
           ) : (
@@ -324,7 +304,9 @@ function MusicTrackCard({ match }: { match: MusicTrackMatch }) {
   const playerActive = usePlayerStore((s) => s.active)
   const setMusicNowPlayingOpen = usePlayerStore((s) => s.setMusicNowPlayingOpen)
   const addToQueue = useQueueStore((state) => state.addToQueue)
+  const activatePlayer = usePlayerStore((s) => s.activatePlayer)
   const playNext = useQueueStore((state) => state.playNext)
+  const playQueue = useQueueStore((state) => state.playQueue)
   const canPlay = Boolean(match.matched_video_id)
   const artistPath = match.artist ? musicArtistPath(match.artist) : ''
   const albumPath = match.album ? musicAlbumLookupPath(match.album, match.artist) : ''
@@ -366,7 +348,6 @@ function MusicTrackCard({ match }: { match: MusicTrackMatch }) {
   const durationSeconds = match.matched_video_duration ?? match.duration
   const durationLabel = durationSeconds ? formatDuration(durationSeconds) : ''
   const yearLabel = releaseYear(match.release_date) || (match.release_date ? fmtReleaseDate(match.release_date) : '')
-  const serviceLabels = trackMatchServices(match)
   const albumLine = match.album || match.matched_video_title || ''
   const catalogGenres = match.catalog_genres ?? []
   const libGenre = (match.library_genre || '').trim()
@@ -374,20 +355,23 @@ function MusicTrackCard({ match }: { match: MusicTrackMatch }) {
     Boolean(libGenre) && !catalogGenres.some((g) => g.toLowerCase() === libGenre.toLowerCase())
   const tagItems = match.tags ?? []
   const playlistItems = match.playlists ?? []
-  const hasCatalogRow = catalogGenres.length > 0 || showLibGenre || tagItems.length > 0 || playlistItems.length > 0
-  const hasStatsRow =
-    match.match_score != null ||
-    match.matched_video_view_count != null ||
-    (match.source_count != null && match.source_count > 1) ||
-    canPlay
 
   function openThisTrackVideo() {
-    if (!match.matched_video_id) return
+    if (!match.matched_video_id || !queueItem) return
     if (playerActive && playerVideoId === match.matched_video_id) {
       setMusicNowPlayingOpen(true)
       return
     }
-    navigate(`/watch?v=${match.matched_video_id}`)
+    unlockAutoplay()
+    activatePlayer(match.matched_video_id, {
+      title: queueItem.title,
+      thumbnail: queueItem.thumbnail,
+      mediaKind: 'music',
+      artist: queueItem.author || undefined,
+      duration: queueItem.duration,
+      preferClientNowPlaying: true,
+    })
+    playQueue([queueItem], 0)
   }
 
   return (
@@ -401,7 +385,7 @@ function MusicTrackCard({ match }: { match: MusicTrackMatch }) {
           type="button"
           title="Play"
           className={musicRowIconBtn}
-          onClick={() => navigate(`/watch?v=${match.matched_video_id}`)}
+          onClick={openThisTrackVideo}
         >
           <svg viewBox="0 0 20 20" fill="currentColor" className="h-[16px] w-[16px] sm:h-[18px] sm:w-[18px]" aria-hidden="true">
             <path d="M5.5 4.5l10 5.5-10 5.5V4.5z" />
@@ -425,8 +409,8 @@ function MusicTrackCard({ match }: { match: MusicTrackMatch }) {
       <button
         type="button"
         disabled={!canPlay}
-        className={`relative h-10 w-10 shrink-0 overflow-hidden rounded-[8px] bg-bg-3 sm:h-11 sm:w-11 ${canPlay ? 'cursor-pointer' : 'cursor-default opacity-80'}`}
-        onClick={() => { if (match.matched_video_id) navigate(`/watch?v=${match.matched_video_id}`) }}
+        className={`relative h-10 w-10 shrink-0 overflow-hidden rounded-control bg-bg-3 sm:h-11 sm:w-11 ${canPlay ? 'cursor-pointer' : 'cursor-default opacity-80'}`}
+        onClick={openThisTrackVideo}
         aria-label={canPlay ? `Open video for ${match.track}` : 'No playable match'}
       >
         {match.cover_art ? (
@@ -525,7 +509,7 @@ function MusicTrackCard({ match }: { match: MusicTrackMatch }) {
                     author: match.matched_video_author || match.artist,
                     author_id: undefined,
                   }}
-                  buttonClassName="w-full justify-start rounded-[12px] border-transparent bg-transparent px-2 py-2 hover:bg-bg-3/80"
+                  buttonClassName="w-full justify-start rounded-card border-transparent bg-transparent px-2 py-2 hover:bg-bg-3/80"
                   onPanelOpen={close}
                 />
               </div>
@@ -559,9 +543,10 @@ function MusicAlbumCard({
     : targetKind === 'metadata'
     ? 'Metadata match'
     : 'YT playlist'
+  const runtimeSecForCard = effectiveAlbumRuntimeSeconds(group)
   const targetMeta = targetKind === 'video'
     ? [
-        group.primary_video_duration ? formatDuration(group.primary_video_duration) : '',
+        runtimeSecForCard != null ? formatMusicDuration(runtimeSecForCard) : '',
         group.primary_video_view_count != null ? `${fmtCompactCount(group.primary_video_view_count)} views` : '',
       ].filter(Boolean).join(' · ')
     : targetKind === 'bandcamp'
@@ -628,6 +613,9 @@ function MusicAlbumCard({
         <div className="flex flex-1 flex-col gap-2 p-3">
           <div className="flex flex-wrap gap-1 text-[10px] text-text-2">
             {group.year && <span className="rounded-full border border-border px-2 py-0.5">{group.year}</span>}
+            {runtimeSecForCard != null ? (
+              <span className="rounded-full border border-border px-2 py-0.5">{formatMusicDuration(runtimeSecForCard)}</span>
+            ) : null}
             {(group.library_score ?? 0) > 0 && <span className="rounded-full border border-border px-2 py-0.5">Library {Math.round(group.library_score ?? 0)}</span>}
             {(group.variants?.length ?? 0) > 1 && <span className="rounded-full border border-border px-2 py-0.5">{group.variants.length} versions</span>}
             {group.rating != null && <span className="rounded-full border border-accent/30 bg-accent/10 px-2 py-0.5 text-accent">Rated {group.rating}/10</span>}
@@ -705,12 +693,13 @@ function MusicPlaylistCard({ playlist }: { playlist: MusicPlaylistResult }) {
 
   return (
     <article
-      className="group min-w-[240px] max-w-[240px] snap-start overflow-hidden rounded-[18px] border border-border bg-bg-2 shadow-[0_1px_2px_rgba(0,0,0,0.18)] transition-colors hover:border-accent/30 hover:bg-bg-3/60 cursor-pointer sm:min-w-[272px] sm:max-w-[272px]"
+      className="group min-w-[240px] max-w-[240px] snap-start overflow-hidden rounded-panel border border-border bg-bg-2 shadow-[0_1px_2px_rgba(0,0,0,0.18)] transition-colors hover:border-accent/30 hover:bg-bg-3/60 cursor-pointer sm:min-w-[272px] sm:max-w-[272px]"
       onClick={() => navigate(album ? musicAlbumPath(album) : `/playlist/${playlist.playlistId}`)}
     >
       <div className="relative aspect-square overflow-hidden bg-bg-3">
         {cover ? (
           <img
+            loading="lazy"
             src={cover}
             alt=""
             className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
@@ -720,7 +709,7 @@ function MusicPlaylistCard({ playlist }: { playlist: MusicPlaylistResult }) {
         )}
         <div className="absolute inset-0 bg-gradient-to-t from-black/65 via-transparent to-transparent" />
         <span className={`absolute left-2 top-2 rounded-full px-2 py-0.5 text-[10px] font-medium ${
-          album ? (bandcampPrimary ? 'bg-[#1db954] text-black' : 'bg-accent text-white') : 'bg-zinc-900/80 text-zinc-100'
+          album ? (bandcampPrimary ? 'bg-accent2 text-black' : 'bg-accent text-on-accent') : 'bg-zinc-900/80 text-zinc-100'
         }`}>
           {album ? (bandcampPrimary ? 'Bandcamp release' : 'Album') : 'Playlist'}
         </span>
@@ -803,21 +792,6 @@ type TagCreateTarget = {
   rowKey: string
 }
 
-const TAG_SORT_OPTIONS: { id: TagSortOrder; label: string }[] = [
-  { id: 'alpha', label: 'A-Z' },
-  { id: 'songs', label: 'Most songs' },
-  { id: 'subtags', label: 'Most tags' },
-]
-
-function findTagNode(tags: MusicTagNode[], targetId: number): MusicTagNode | null {
-  for (const tag of tags) {
-    if (tag.id === targetId) return tag
-    const child = findTagNode(tag.children, targetId)
-    if (child) return child
-  }
-  return null
-}
-
 function findTagTrail(
   tags: MusicTagNode[],
   targetId: number,
@@ -891,65 +865,6 @@ function orderTagNodes(tags: MusicTagNode[], order: TagSortOrder) {
   })
 }
 
-function orderTagGroups(groups: MusicTagGroup[], order: TagSortOrder) {
-  return [...groups].sort((left, right) => {
-    if (order === 'songs') return right.tag_count - left.tag_count || left.name.localeCompare(right.name)
-    if (order === 'subtags') return right.tag_count - left.tag_count || left.root_count - right.root_count || left.name.localeCompare(right.name)
-    return left.name.localeCompare(right.name)
-  })
-}
-
-function InlineCreateChip({
-  value,
-  placeholder,
-  busy,
-  submitLabel,
-  onChange,
-  onSubmit,
-  onCancel,
-}: {
-  value: string
-  placeholder: string
-  busy: boolean
-  submitLabel: string
-  onChange: (value: string) => void
-  onSubmit: () => void
-  onCancel: () => void
-}) {
-  return (
-    <form
-      className="flex min-w-[220px] flex-none items-center gap-1.5 rounded-[16px] border border-accent/35 bg-bg-3/70 p-1.5"
-      onSubmit={(event) => {
-        event.preventDefault()
-        onSubmit()
-      }}
-    >
-      <input
-        autoFocus
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        placeholder={placeholder}
-        className="min-w-0 flex-1 rounded-[12px] border border-border bg-bg px-2.5 py-1.5 text-[11px] text-text outline-none transition-colors placeholder:text-text-2 focus:border-accent/40"
-      />
-      <button
-        type="submit"
-        className="rounded-full border border-transparent bg-accent px-2.5 py-1 text-[10px] font-semibold text-white transition-opacity disabled:cursor-not-allowed disabled:opacity-60"
-        disabled={busy}
-      >
-        {busy ? 'Saving…' : submitLabel}
-      </button>
-      <button
-        type="button"
-        className="rounded-full border border-border px-2.5 py-1 text-[10px] text-text-2 hover:border-accent/35 hover:text-text"
-        disabled={busy}
-        onClick={onCancel}
-      >
-        Cancel
-      </button>
-    </form>
-  )
-}
-
 function formatDuration(s?: number) {
   if (!s) return ''
   const m = Math.floor(s / 60)
@@ -979,7 +894,6 @@ const musicRowIconBtn =
 const musicInlineLinkClass = 'inline-flex min-h-[32px] items-center py-1 font-medium leading-[1.35] text-accent underline decoration-accent/45 underline-offset-2 transition-colors hover:decoration-accent hover:text-accent'
 const musicSubtleLinkClass = 'inline-flex min-h-[32px] items-center py-1 leading-[1.35] text-accent underline decoration-accent/35 underline-offset-2 transition-colors hover:decoration-accent hover:text-accent'
 
-const libraryActionButtonClass = 'inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-full border border-border bg-bg-3/70 px-3 py-1.5 text-[11px] font-medium text-text-2 transition-colors duration-200 hover:border-accent/35 hover:text-text disabled:cursor-not-allowed disabled:opacity-60'
 
 function QueueIcon({ large }: { large?: boolean }) {
   return (
@@ -1063,10 +977,7 @@ function MoreVerticalIcon() {
 }
 
 const musicOverflowMenuItemClass =
-  'flex w-full items-center gap-3 rounded-[6px] px-3 py-2.5 text-left text-[13px] leading-snug text-text transition-colors hover:bg-white/8 active:bg-white/[0.12] disabled:cursor-not-allowed disabled:opacity-50'
-
-const musicOverflowMenuIconItemClass =
-  'flex w-full items-center justify-center px-2 py-3 text-text transition-colors hover:bg-white/8 active:bg-white/[0.12]'
+  'flex w-full items-center gap-3 rounded-control px-3 py-2.5 text-left text-[13px] leading-snug text-text transition-colors hover:bg-white/8 active:bg-white/[0.12] disabled:cursor-not-allowed disabled:opacity-50'
 
 function MusicRowOverflowMenu({
   title = 'More actions',
@@ -1115,7 +1026,7 @@ function MusicRowOverflowMenu({
       {open ? (
         <div
           role="menu"
-          className={`absolute top-full z-[60] mt-1.5 min-w-[240px] max-w-[min(290px,calc(100vw-2rem))] overflow-hidden rounded-[8px] border border-white/[0.06] bg-[rgba(20,24,34,0.99)] py-1.5 shadow-[0_12px_44px_rgba(0,0,0,0.7)] backdrop-blur-xl ${align === 'left' ? 'left-0' : 'right-0'}`}
+          className={`absolute top-full z-[60] mt-1.5 min-w-[240px] max-w-[min(290px,calc(100vw-2rem))] overflow-hidden rounded-control border border-white/[0.06] bg-[rgba(20,24,34,0.99)] py-1.5 shadow-[0_12px_44px_rgba(0,0,0,0.7)] backdrop-blur-xl ${align === 'left' ? 'left-0' : 'right-0'}`}
         >
           {children(close)}
         </div>
@@ -1243,7 +1154,7 @@ function MusicLibraryWhyModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="music-why-title"
-        className="max-h-[min(88vh,640px)] w-full max-w-[440px] overflow-y-auto rounded-t-[20px] border border-border bg-[linear-gradient(165deg,rgba(18,22,34,0.98),rgba(8,10,18,0.99))] shadow-[0_24px_80px_rgba(0,0,0,0.55)] sm:rounded-[20px]"
+        className="max-h-[min(88vh,640px)] w-full max-w-[440px] overflow-y-auto rounded-t-sheet border border-border bg-[linear-gradient(165deg,rgba(18,22,34,0.98),rgba(8,10,18,0.99))] shadow-[0_24px_80px_rgba(0,0,0,0.55)] sm:rounded-sheet"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="sticky top-0 z-[1] flex items-start justify-between gap-3 border-b border-border/60 bg-[rgba(10,12,20,0.92)] px-4 py-3 backdrop-blur-md sm:px-5 sm:py-4">
@@ -1263,10 +1174,11 @@ function MusicLibraryWhyModal({
         </div>
 
         <div className="space-y-4 px-4 py-4 sm:px-5 sm:py-5">
-          <div className="flex gap-3 rounded-[16px] border border-border/80 bg-bg-3/40 p-3">
-            <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-[12px] border border-border/60 bg-bg-3">
+          <div className="flex gap-3 rounded-panel border border-border/80 bg-bg-3/40 p-3">
+            <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-card border border-border/60 bg-bg-3">
               {item.thumbnail ? (
                 <img
+                  loading="lazy"
                   src={item.thumbnail}
                   alt=""
                   className="h-full w-full object-cover"
@@ -1286,7 +1198,7 @@ function MusicLibraryWhyModal({
 
           <div className="space-y-3">
             {reasons.map((entry, index) => (
-              <div key={entry.key} className="rounded-[14px] border border-border/70 bg-bg-2/50 px-3 py-3 sm:px-4">
+              <div key={entry.key} className="rounded-panel border border-border/70 bg-bg-2/50 px-3 py-3 sm:px-4">
                 <div className="flex gap-2">
                   <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-accent/15 text-[11px] font-bold text-accent">
                     {index + 1}
@@ -1301,7 +1213,7 @@ function MusicLibraryWhyModal({
           </div>
 
           {recommended ? (
-            <p className="rounded-[12px] border border-border/50 bg-bg-3/35 px-3 py-2.5 text-[11px] leading-relaxed text-text-2">
+            <p className="rounded-card border border-border/50 bg-bg-3/35 px-3 py-2.5 text-[11px] leading-relaxed text-text-2">
               <span className="font-semibold text-text">Tip:</span> Use the thumbs beside this row to tell the system whether this pick was helpful. That mirrors YouTube’s “Not interested” / “More like this” style feedback for recommendations.
             </p>
           ) : null}
@@ -1378,12 +1290,6 @@ function tagPathLabel(tag: MusicTagNode, trail: MusicTagNode[]) {
   return names.length > 0 ? names.join(' / ') : tag.name
 }
 
-function contentLabel(count: number, mode: LibraryMode) {
-  return mode === 'recommended'
-    ? `${count} recommendation${count === 1 ? '' : 's'}`
-    : `${count} song${count === 1 ? '' : 's'}`
-}
-
 function buildTagQueueSource(
   tag: MusicTagNode,
   trail: MusicTagNode[],
@@ -1420,36 +1326,6 @@ function kindForMode(mode: LibraryMode): 'recommended' | undefined {
   return mode === 'recommended' ? 'recommended' : undefined
 }
 
-function ratingChip(item: MusicLibraryItem) {
-  if (item.video_rating != null) {
-    return {
-      label: `Rated ${item.video_rating}/10`,
-      className: item.video_rating >= 8
-        ? 'bg-green-500/15 text-green-300 border-green-500/30'
-        : item.video_rating >= 6
-        ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-        : 'bg-red-500/15 text-red-300 border-red-500/30',
-    }
-  }
-  if (item.album_rating != null) {
-    return {
-      label: `Album ${item.album_rating}/10`,
-      className: item.album_rating >= 8
-        ? 'bg-fuchsia-500/15 text-fuchsia-300 border-fuchsia-500/30'
-        : item.album_rating >= 6
-        ? 'bg-violet-500/15 text-violet-300 border-violet-500/30'
-        : 'bg-rose-500/15 text-rose-300 border-rose-500/30',
-    }
-  }
-  if (item.channel_rating != null) {
-    return {
-      label: `Channel ${item.channel_rating}/10`,
-      className: 'bg-blue-500/15 text-blue-300 border-blue-500/30',
-    }
-  }
-  return null
-}
-
 function MusicFeedbackButtons({
   videoId,
   category,
@@ -1462,6 +1338,35 @@ function MusicFeedbackButtons({
   const [feedback, setFeedback] = useState<number | null>(null)
   const [feedbackCategory, setFeedbackCategory] = useState(category)
   const [loading, setLoading] = useState(false)
+  // On dislike, offer the track's tags as one-tap "stop recommending this" chips.
+  const [kwOpen, setKwOpen] = useState(false)
+  const [keywords, setKeywords] = useState<string[]>([])
+  const [filteredKw, setFilteredKw] = useState<Set<string>>(new Set())
+  const [kwBusy, setKwBusy] = useState<string | null>(null)
+
+  async function loadKeywords() {
+    try {
+      const d = await api.musicVideoKeywords(videoId)
+      setKeywords((d.keywords ?? []).slice(0, 12))
+      setFilteredKw(new Set((d.filtered ?? []).map((k) => k.toLowerCase())))
+    } catch { /* ignore */ }
+  }
+
+  async function suppressKeyword(kw: string) {
+    const key = kw.toLowerCase()
+    if (kwBusy || filteredKw.has(key)) return
+    setKwBusy(key)
+    try {
+      await api.suppressMusicKeyword(kw)
+      setFilteredKw((prev) => new Set(prev).add(key))
+      // Reload the recommended view so suppressed tracks drop out (see MusicApp watcher).
+      window.dispatchEvent(new CustomEvent('ytmusic:recomputed'))
+    } catch (e) {
+      console.error(e)
+    } finally {
+      setKwBusy(null)
+    }
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -1484,11 +1389,13 @@ function MusicFeedbackButtons({
       if (feedback === value) {
         setFeedback(null)
         setFeedbackCategory(category)
+        setKwOpen(false)
         await api.removeFeedFeedback(videoId, feedbackCategory)
       } else {
         setFeedback(value)
         setFeedbackCategory(category)
         await api.setFeedFeedback(videoId, category, value, authorId)
+        if (value === -1) { void loadKeywords(); setKwOpen(true) }
       }
     } catch (error) {
       setFeedback(prevFeedback)
@@ -1522,61 +1429,51 @@ function MusicFeedbackButtons({
       >
         <ThumbUpIcon />
       </button>
-      <button
-        type="button"
-        onClick={() => void handleFeedback(-1)}
-        disabled={loading}
-        title={feedback === -1 ? 'Remove negative feedback' : 'Bad recommendation'}
-        aria-label={feedback === -1 ? 'Remove negative feedback' : 'Mark as bad recommendation'}
-        className={`inline-flex h-[34px] w-[34px] items-center justify-center rounded-full border transition-colors duration-200 ${feedbackButtonClass(-1)}`}
-      >
-        <ThumbDownIcon />
-      </button>
+      <span className="relative inline-flex">
+        <button
+          type="button"
+          onClick={() => void handleFeedback(-1)}
+          disabled={loading}
+          title={feedback === -1 ? 'Remove negative feedback' : 'Bad recommendation'}
+          aria-label={feedback === -1 ? 'Remove negative feedback' : 'Mark as bad recommendation'}
+          className={`inline-flex h-[34px] w-[34px] items-center justify-center rounded-full border transition-colors duration-200 ${feedbackButtonClass(-1)}`}
+        >
+          <ThumbDownIcon />
+        </button>
+        {kwOpen && keywords.length > 0 && (
+          <div className="absolute right-0 top-[calc(100%+6px)] z-30 w-60 rounded-xl border border-border bg-bg-2 p-2.5 shadow-lg">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-text-2">
+                Stop recommending
+              </span>
+              <button type="button" onClick={() => setKwOpen(false)}
+                className="text-[13px] leading-none text-text-2 hover:text-text">✕</button>
+            </div>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {keywords.map((kw) => {
+                const active = filteredKw.has(kw.toLowerCase())
+                return (
+                  <button
+                    key={kw}
+                    type="button"
+                    disabled={active || kwBusy === kw.toLowerCase()}
+                    onClick={() => void suppressKeyword(kw)}
+                    title={active ? 'Filtered from your recommendations' : `Stop recommending “${kw}”`}
+                    className={`rounded-full border px-2.5 py-1 text-[11px] transition-colors disabled:opacity-60 ${
+                      active
+                        ? 'border-red-500/40 bg-red-500/10 text-red-300 line-through'
+                        : 'border-border bg-bg-3/70 text-text-2 hover:border-accent/40 hover:text-text'
+                    }`}
+                  >
+                    {active ? '✓ ' : ''}{kw}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        )}
+      </span>
     </>
-  )
-}
-
-function MusicVideoRatingButton({ videoId }: { videoId: string }) {
-  const [rating, setRating] = useState<VideoRating | null>(null)
-  const [loading, setLoading] = useState(false)
-
-  useEffect(() => {
-    let cancelled = false
-    api.getRating(videoId).then((response) => {
-      if (!cancelled) setRating(response.rating)
-    }).catch(() => {})
-    return () => {
-      cancelled = true
-    }
-  }, [videoId])
-
-  async function handleRate(nextRating: number) {
-    if (loading) return
-    setLoading(true)
-    try {
-      const resolvedRating = rating === nextRating ? null : nextRating as VideoRating
-      if (resolvedRating == null) {
-        await api.removeRating(videoId)
-      } else {
-        await api.setRating(videoId, resolvedRating)
-      }
-      setRating(resolvedRating)
-    } catch (error) {
-      console.error('Failed to update music rating:', error)
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  return (
-    <RatingControl
-      rating={rating}
-      loading={loading}
-      onChange={handleRate}
-      title={rating != null ? `Rated ${rating}/10` : 'Rate this video'}
-      size="sm"
-      direction="up"
-    />
   )
 }
 
@@ -1594,9 +1491,10 @@ function emptyLibraryMessage(
 }
 
 function MusicSearchResultRow({ video }: { video: MusicSearchResult }) {
-  const navigate = useNavigate()
   const addToQueue = useQueueStore((state) => state.addToQueue)
+  const activatePlayer = usePlayerStore((state) => state.activatePlayer)
   const playNext = useQueueStore((state) => state.playNext)
+  const playQueue = useQueueStore((state) => state.playQueue)
   const music = video.music
   const displayTitle = (music?.is_music && music.track) ? music.track : video.title
   const displayArtist = (music?.is_music && music.artist) ? music.artist : (video.author || '')
@@ -1614,13 +1512,26 @@ function MusicSearchResultRow({ video }: { video: MusicSearchResult }) {
     author: video.author,
   }
 
+  function handlePlay() {
+    unlockAutoplay()
+    activatePlayer(video.videoId, {
+      title: displayTitle,
+      thumbnail: thumb || undefined,
+      mediaKind: 'music',
+      artist: displayArtist || undefined,
+      duration: video.lengthSeconds,
+      preferClientNowPlaying: true,
+    })
+    playQueue([queueItem], 0)
+  }
+
   return (
     <article
       className="group flex gap-2.5 border border-border bg-bg-2/88 p-2.5 shadow-[0_6px_20px_rgba(0,0,0,0.12)] transition-colors hover:border-accent/28 sm:gap-3 sm:p-3"
       aria-label={displayTitle}
     >
       <div className="flex shrink-0 flex-col justify-center gap-1.5">
-        <button type="button" title="Play" className={musicRowIconBtn} onClick={() => navigate(`/watch?v=${video.videoId}`)}>
+        <button type="button" title="Play" className={musicRowIconBtn} onClick={handlePlay}>
           <svg viewBox="0 0 20 20" fill="currentColor" className="h-[16px] w-[16px] sm:h-[18px] sm:w-[18px]" aria-hidden="true">
             <path d="M5.5 4.5l10 5.5-10 5.5V4.5z" />
           </svg>
@@ -1662,7 +1573,7 @@ function MusicSearchResultRow({ video }: { video: MusicSearchResult }) {
                     author: video.author,
                     author_id: video.authorId,
                   }}
-                  buttonClassName="w-full justify-start rounded-[12px] border-transparent bg-transparent px-2 py-2 hover:bg-bg-3/80"
+                  buttonClassName="w-full justify-start rounded-card border-transparent bg-transparent px-2 py-2 hover:bg-bg-3/80"
                   onPanelOpen={close}
                 />
               </div>
@@ -1673,8 +1584,8 @@ function MusicSearchResultRow({ video }: { video: MusicSearchResult }) {
 
       <button
         type="button"
-        className="relative h-[4.5rem] w-[4.5rem] shrink-0 cursor-pointer overflow-hidden rounded-[10px] border border-border/80 bg-bg-3 sm:h-[5.25rem] sm:w-[5.25rem]"
-        onClick={() => navigate(`/watch?v=${video.videoId}`)}
+        className="relative h-[4.5rem] w-[4.5rem] shrink-0 cursor-pointer overflow-hidden rounded-card border border-border/80 bg-bg-3 sm:h-[5.25rem] sm:w-[5.25rem]"
+        onClick={handlePlay}
         aria-label={`Open video: ${video.title}`}
       >
         {thumb ? (
@@ -1825,7 +1736,7 @@ function CardRatingButton({ videoId, initialRating, onRated }: { videoId: string
         )}
       </button>
       {open && (
-        <div className="absolute bottom-full left-0 z-50 mb-1.5 rounded-[12px] border border-border/80 bg-bg-2 px-3 py-2.5 shadow-[0_8px_24px_rgba(0,0,0,0.32)]">
+        <div className="absolute bottom-full left-0 z-50 mb-1.5 rounded-card border border-border/80 bg-bg-2 px-3 py-2.5 shadow-[0_8px_24px_rgba(0,0,0,0.32)]">
           <CardStarRow rating={rating} busy={busy} onChange={(v) => void handleChange(v)} />
         </div>
       )}
@@ -1841,6 +1752,7 @@ function MusicLibraryCard({
   onFocusSource,
   onFocusPlaylist,
   onDeleted,
+  onPlayFromQueue,
 }: {
   item: MusicLibraryItem
   index?: number
@@ -1848,6 +1760,7 @@ function MusicLibraryCard({
   onFocusSource: (item: MusicLibraryItem) => void
   onFocusPlaylist: (item: MusicLibraryItem) => void
   onDeleted: () => void
+  onPlayFromQueue?: () => void
 }) {
   const navigate = useNavigate()
   const addToQueue = useQueueStore((state) => state.addToQueue)
@@ -1862,6 +1775,8 @@ function MusicLibraryCard({
   const queueItem = toMusicQueueItem(item)
 
   function handlePlay() {
+    if (onPlayFromQueue) { onPlayFromQueue(); return }
+    unlockAutoplay()
     activatePlayer(item.video_id, {
       title,
       thumbnail: item.thumbnail,
@@ -1909,8 +1824,23 @@ function MusicLibraryCard({
       onClick={handlePlay}
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handlePlay() } }}
     >
+      {/* Play button */}
+      {onPlayFromQueue && (
+        <button
+          type="button"
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-0 bg-transparent p-0 text-text-2 transition-colors hover:text-accent"
+          onClick={(e) => { e.stopPropagation(); handlePlay() }}
+          title="Play from here"
+          aria-label={`Play from ${title}`}
+        >
+          <svg viewBox="0 0 20 20" fill="currentColor" className="h-4 w-4 translate-x-[1px]" aria-hidden="true">
+            <path d="M5.5 4.5l10 5.5-10 5.5V4.5z" />
+          </svg>
+        </button>
+      )}
+
       {/* Thumbnail */}
-      <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-[6px] bg-bg-3">
+      <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-control bg-bg-3">
         {item.thumbnail ? (
           <img
             src={item.thumbnail}
@@ -2012,7 +1942,7 @@ function MusicLibraryCard({
               <div className="px-1.5 py-0.5">
                 <VideoOrganizerButton
                   video={{ video_id: item.video_id, title, thumbnail: item.thumbnail, duration: item.duration, author: item.author, author_id: item.author_id }}
-                  buttonClassName="w-full justify-start rounded-[6px] border-transparent bg-transparent px-2.5 py-2.5 text-[13px] font-normal text-text hover:bg-white/8"
+                  buttonClassName="w-full justify-start rounded-control border-transparent bg-transparent px-2.5 py-2.5 text-[13px] font-normal text-text hover:bg-white/8"
                   onPanelOpen={close}
                 />
               </div>
@@ -2078,28 +2008,36 @@ function MusicLibraryCard({
   )
 }
 
+type LibrarySortOrder = 'plays' | 'added' | 'rating' | 'artist' | 'album'
+
 function LibrarySection({
   genre,
   mode,
   playlist,
   source,
   tag,
+  q,
+  sort,
   feedbackCategory,
   onFocusSource,
   onFocusPlaylist,
   onItemsChanged,
   onLibraryChanged,
+  onPlayItem,
 }: {
   genre: string | null
   mode: LibraryMode
   playlist: PlaylistFilter | null
   source: SourceFilter | null
   tag: MusicTagNode | null
+  q?: string
+  sort?: LibrarySortOrder
   feedbackCategory: string
   onFocusSource: (item: MusicLibraryItem) => void
   onFocusPlaylist: (item: MusicLibraryItem) => void
   onItemsChanged: (items: MusicLibraryItem[], total: number, loading: boolean) => void
   onLibraryChanged: () => void
+  onPlayItem?: (item: MusicLibraryItem) => void
 }) {
   const [items, setItems] = useState<MusicLibraryItem[]>([])
   const [total, setTotal] = useState(0)
@@ -2114,6 +2052,8 @@ function LibrarySection({
     s: SourceFilter | null,
     activeTag: MusicTagNode | null,
     p: number,
+    sq: string | undefined,
+    so: LibrarySortOrder | undefined,
     replace = false,
   ) => {
     setLoading(true)
@@ -2125,6 +2065,8 @@ function LibrarySection({
         include_descendants: true,
         kind: kindForMode(m),
         source_video_id: s?.id,
+        q: sq || undefined,
+        sort: so,
         page: p,
       })
       setItems(prev => replace ? data.items : [...prev, ...data.items])
@@ -2134,7 +2076,7 @@ function LibrarySection({
     }
   }, [])
 
-  const requestKey = `${genre ?? ''}|${mode}|${playlist?.id ?? ''}|${source?.id ?? ''}|${tag?.id ?? ''}`
+  const requestKey = `${genre ?? ''}|${mode}|${playlist?.id ?? ''}|${source?.id ?? ''}|${tag?.id ?? ''}|${q ?? ''}|${sort ?? ''}`
 
   useEffect(() => {
     onItemsChanged(items, total, loading)
@@ -2144,9 +2086,20 @@ function LibrarySection({
     if (requestKey !== prevKey.current) {
       prevKey.current = requestKey
       setPage(1)
-      load(genre, mode, playlist, source, tag, 1, true)
+      load(genre, mode, playlist, source, tag, 1, q, sort, true)
     }
-  }, [genre, load, mode, playlist, requestKey, source, tag])
+  }, [genre, load, mode, playlist, q, requestKey, sort, source, tag])
+
+  // Recommenderr recomputed → re-fetch the recommended view in place.
+  useEffect(() => {
+    if (mode !== 'recommended') return
+    function onRecompute() {
+      setPage(1)
+      load(genre, mode, playlist, source, tag, 1, q, sort, true)
+    }
+    window.addEventListener('ytmusic:recomputed', onRecompute)
+    return () => window.removeEventListener('ytmusic:recomputed', onRecompute)
+  }, [genre, load, mode, playlist, q, sort, source, tag])
 
   if (items.length === 0 && !loading) {
     return <p className="mt-4 text-[12px] text-text-2">{emptyLibraryMessage(mode, source, playlist, tag)}</p>
@@ -2156,6 +2109,7 @@ function LibrarySection({
     <div className="mt-2">
       {/* Table header — visible on sm+ */}
       <div className="mb-0.5 hidden items-center gap-2 border-b border-border/40 px-2 pb-2 sm:flex sm:gap-3 sm:px-4">
+        {onPlayItem && <div className="w-8 shrink-0" />}
         <div className="w-6 shrink-0 text-center text-[11px] font-medium text-text-2/35 sm:w-7">#</div>
         <div className="w-10 shrink-0" />
         <div className="min-w-0 flex-1 pl-1 text-[11px] font-medium uppercase tracking-wide text-text-2/35">Title</div>
@@ -2183,6 +2137,7 @@ function LibrarySection({
             onFocusPlaylist={onFocusPlaylist}
             onFocusSource={onFocusSource}
             onDeleted={onLibraryChanged}
+            onPlayFromQueue={onPlayItem ? () => onPlayItem(item) : undefined}
           />
         ))}
       </div>
@@ -2194,7 +2149,7 @@ function LibrarySection({
             onClick={() => {
               const nextPage = page + 1
               setPage(nextPage)
-              load(genre, mode, playlist, source, tag, nextPage)
+              load(genre, mode, playlist, source, tag, nextPage, q, sort)
             }}
           >
             {loading ? 'Loading…' : `Load more (${total - items.length} remaining)`}
@@ -2205,7 +2160,7 @@ function LibrarySection({
   )
 }
 
-type FeedSubsection = 'artists' | 'albums' | 'songs'
+type FeedSubsection = 'all' | 'artists' | 'albums' | 'songs'
 
 function MusicFeedArtistCard({ artist }: { artist: MusicTopArtistStat }) {
   const navigate = useNavigate()
@@ -2214,7 +2169,7 @@ function MusicFeedArtistCard({ artist }: { artist: MusicTopArtistStat }) {
   return (
     <button
       type="button"
-      className="group flex flex-col items-center gap-3 rounded-[20px] border border-border bg-bg-3/28 p-4 text-center transition-colors hover:border-accent/35"
+      className="group flex flex-col items-center gap-3 rounded-sheet border border-border bg-bg-3/28 p-4 text-center transition-colors hover:border-accent/35"
       onClick={() => navigate(musicArtistPath(name))}
     >
       <div className="h-20 w-20 overflow-hidden rounded-full border border-white/10 bg-bg-3">
@@ -2239,7 +2194,7 @@ function MusicFeedAlbumCard({ album }: { album: MusicTopAlbumStat }) {
   return (
     <button
       type="button"
-      className="group flex flex-col overflow-hidden rounded-[18px] border border-border bg-bg-3/28 text-left transition-colors hover:border-accent/35"
+      className="group flex flex-col overflow-hidden rounded-panel border border-border bg-bg-3/28 text-left transition-colors hover:border-accent/35"
       onClick={() => navigate(musicAlbumLookupPath(album.title, album.artist))}
     >
       <div className="relative aspect-square overflow-hidden bg-bg-3">
@@ -2260,6 +2215,147 @@ function MusicFeedAlbumCard({ album }: { album: MusicTopAlbumStat }) {
         </div>
       </div>
     </button>
+  )
+}
+
+function MusicAllBrowse({
+  tagId,
+  libraryMode,
+  activeTag,
+  activeGenre,
+  playlistFilter,
+  sourceFilter,
+  libraryKey,
+  songSearch,
+  songSort,
+  onShowSection,
+  onFocusPlaylist,
+  onFocusSource,
+  onItemsChanged,
+  onLibraryChanged,
+}: {
+  tagId: number | null
+  libraryMode: LibraryMode
+  activeTag: MusicTagNode | null
+  activeGenre: string | null
+  playlistFilter: PlaylistFilter | null
+  sourceFilter: SourceFilter | null
+  libraryKey: number
+  songSearch: string
+  songSort: LibrarySortOrder
+  onShowSection: (s: 'artists' | 'albums' | 'songs') => void
+  onFocusPlaylist: (item: MusicLibraryItem) => void
+  onFocusSource: (item: MusicLibraryItem) => void
+  onItemsChanged: (items: MusicLibraryItem[], total: number, loading: boolean) => void
+  onLibraryChanged: () => void
+}) {
+  const [artists, setArtists] = useState<MusicTopArtistStat[]>([])
+  const [albums, setAlbums] = useState<MusicTopAlbumStat[]>([])
+  const [artistsLoading, setArtistsLoading] = useState(false)
+  const [albumsLoading, setAlbumsLoading] = useState(false)
+
+  useEffect(() => {
+    setArtistsLoading(true)
+    api.musicLibraryArtists({
+      tag_id: tagId ?? undefined,
+      include_descendants: true,
+      sort: 'tracks',
+      limit: 10,
+      ...(libraryMode === 'recommended' ? { kind: 'recommended' as const } : {}),
+    }).then((d) => setArtists(d.artists ?? [])).catch(() => setArtists([])).finally(() => setArtistsLoading(false))
+  }, [tagId, libraryMode])
+
+  useEffect(() => {
+    setAlbumsLoading(true)
+    api.musicLibraryAlbums({
+      tag_id: tagId ?? undefined,
+      include_descendants: true,
+      sort: 'plays',
+      limit: 10,
+      ...(libraryMode === 'recommended' ? { kind: 'recommended' as const } : {}),
+    }).then((d) => setAlbums(d.albums ?? [])).catch(() => setAlbums([])).finally(() => setAlbumsLoading(false))
+  }, [tagId, libraryMode])
+
+  // Recommenderr recomputed → refresh the recommended artists/albums in place.
+  useEffect(() => {
+    if (libraryMode !== 'recommended') return
+    function onRecompute() {
+      setArtistsLoading(true)
+      api.musicLibraryArtists({
+        tag_id: tagId ?? undefined, include_descendants: true, sort: 'tracks', limit: 10, kind: 'recommended' as const,
+      }).then((d) => setArtists(d.artists ?? [])).catch(() => setArtists([])).finally(() => setArtistsLoading(false))
+      setAlbumsLoading(true)
+      api.musicLibraryAlbums({
+        tag_id: tagId ?? undefined, include_descendants: true, sort: 'plays', limit: 10, kind: 'recommended' as const,
+      }).then((d) => setAlbums(d.albums ?? [])).catch(() => setAlbums([])).finally(() => setAlbumsLoading(false))
+    }
+    window.addEventListener('ytmusic:recomputed', onRecompute)
+    return () => window.removeEventListener('ytmusic:recomputed', onRecompute)
+  }, [tagId, libraryMode])
+
+  const sectionHeadClass = 'mb-3 flex items-center justify-between'
+  const sectionTitleClass = 'text-[14px] font-semibold text-text'
+  const showAllClass = 'text-[12px] text-accent hover:underline'
+
+  return (
+    <div className="flex flex-col gap-8">
+      {/* Artists */}
+      <section>
+        <div className={sectionHeadClass}>
+          <span className={sectionTitleClass}>Artists</span>
+          <button type="button" className={showAllClass} onClick={() => onShowSection('artists')}>Show all →</button>
+        </div>
+        {artistsLoading ? (
+          <div className="spinner-sm">Loading…</div>
+        ) : artists.length === 0 ? (
+          <p className="text-[12px] text-text-2">No artists found.</p>
+        ) : (
+          <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(130px, 1fr))' }}>
+            {artists.map((a) => <MusicFeedArtistCard key={a.artist_key ?? a.artist} artist={a} />)}
+          </div>
+        )}
+      </section>
+
+      {/* Albums */}
+      <section>
+        <div className={sectionHeadClass}>
+          <span className={sectionTitleClass}>Albums</span>
+          <button type="button" className={showAllClass} onClick={() => onShowSection('albums')}>Show all →</button>
+        </div>
+        {albumsLoading ? (
+          <div className="spinner-sm">Loading…</div>
+        ) : albums.length === 0 ? (
+          <p className="text-[12px] text-text-2">No albums found.</p>
+        ) : (
+          <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))' }}>
+            {albums.map((a) => <MusicFeedAlbumCard key={a.album_key} album={a} />)}
+          </div>
+        )}
+      </section>
+
+      {/* Songs */}
+      <section>
+        <div className={sectionHeadClass}>
+          <span className={sectionTitleClass}>Songs</span>
+          <button type="button" className={showAllClass} onClick={() => onShowSection('songs')}>Show all →</button>
+        </div>
+        <LibrarySection
+          key={`all-${libraryKey}-${activeGenre}-${libraryMode}-${playlistFilter?.id ?? ''}-${sourceFilter?.id ?? ''}-${tagId ?? ''}-${songSearch}-${songSort}`}
+          genre={activeGenre}
+          mode={libraryMode}
+          playlist={playlistFilter}
+          source={sourceFilter}
+          tag={activeTag}
+          q={songSearch || undefined}
+          sort={songSort}
+          feedbackCategory={activeTag?.name || activeGenre || ''}
+          onFocusPlaylist={onFocusPlaylist}
+          onFocusSource={onFocusSource}
+          onItemsChanged={onItemsChanged}
+          onLibraryChanged={onLibraryChanged}
+        />
+      </section>
+    </div>
   )
 }
 
@@ -2299,13 +2395,13 @@ function MusicFeedArtistsBrowse({ tagId, libraryMode: mode }: { tagId: number | 
           value={searchInput}
           onChange={(e) => setSearchInput(e.target.value)}
           placeholder="Search artists…"
-          className="min-w-0 flex-1 rounded-[14px] border border-border bg-bg-3/28 px-3 py-2 text-[12px] text-text outline-none transition-colors placeholder:text-text-2 focus:border-accent/35"
+          className="min-w-0 flex-1 rounded-panel border border-border bg-bg-3/28 px-3 py-2 text-[12px] text-text outline-none transition-colors placeholder:text-text-2 focus:border-accent/35"
           aria-label="Search artists in library"
         />
         <select
           value={sort}
           onChange={(e) => setSort(e.target.value as typeof sort)}
-          className="shrink-0 rounded-[12px] border border-border bg-bg-3/28 px-2.5 py-2 text-[11px] text-text"
+          className="shrink-0 rounded-card border border-border bg-bg-3/28 px-2.5 py-2 text-[11px] text-text"
         >
           <option value="tracks">Most tracks</option>
           <option value="plays">Most plays</option>
@@ -2319,7 +2415,7 @@ function MusicFeedArtistsBrowse({ tagId, libraryMode: mode }: { tagId: number | 
         {mode === 'recommended' ? ' · recommendations only' : ''}
       </p>
       {loading ? (
-        <p className="text-[12px] text-text-2">Loading artists…</p>
+        <div className="spinner-sm">Loading artists…</div>
       ) : artists.length === 0 ? (
         <p className="text-[13px] text-text-2">
           No artists found{debounced ? ' for this search' : ''}. Save tracks with artist metadata to see them here.
@@ -2371,13 +2467,13 @@ function MusicFeedAlbumsBrowse({ tagId, libraryMode: mode }: { tagId: number | n
           value={searchInput}
           onChange={(e) => setSearchInput(e.target.value)}
           placeholder="Search albums…"
-          className="min-w-0 flex-1 rounded-[14px] border border-border bg-bg-3/28 px-3 py-2 text-[12px] text-text outline-none transition-colors placeholder:text-text-2 focus:border-accent/35"
+          className="min-w-0 flex-1 rounded-panel border border-border bg-bg-3/28 px-3 py-2 text-[12px] text-text outline-none transition-colors placeholder:text-text-2 focus:border-accent/35"
           aria-label="Search albums in library"
         />
         <select
           value={sort}
           onChange={(e) => setSort(e.target.value as typeof sort)}
-          className="shrink-0 rounded-[12px] border border-border bg-bg-3/28 px-2.5 py-2 text-[11px] text-text"
+          className="shrink-0 rounded-card border border-border bg-bg-3/28 px-2.5 py-2 text-[11px] text-text"
         >
           <option value="plays">Most plays</option>
           <option value="tracks">Most tracks</option>
@@ -2391,7 +2487,7 @@ function MusicFeedAlbumsBrowse({ tagId, libraryMode: mode }: { tagId: number | n
         {mode === 'recommended' ? ' · recommendations only' : ''}
       </p>
       {loading ? (
-        <p className="text-[12px] text-text-2">Loading albums…</p>
+        <div className="spinner-sm">Loading albums…</div>
       ) : albums.length === 0 ? (
         <p className="text-[13px] text-text-2">
           No albums found{debounced ? ' for this search' : ''}. Tracks need album metadata to appear here.
@@ -2410,7 +2506,7 @@ function MusicFeedAlbumsBrowse({ tagId, libraryMode: mode }: { tagId: number | n
 function MusicLabeledChannelUploads({ videos }: { videos: InvidiousVideo[] }) {
   if (videos.length === 0) return null
   return (
-    <section className="mb-5 rounded-[18px] border border-border/70 bg-bg-2/45 px-3 py-3 sm:px-4">
+    <section className="mb-5 rounded-panel border border-border/70 bg-bg-2/45 px-3 py-3 sm:px-4">
       <div className="mb-2.5">
         <h3 className="text-[13px] font-semibold text-text">Music channels</h3>
         <p className="mt-0.5 text-[11px] leading-relaxed text-text-2">
@@ -2430,7 +2526,7 @@ function MusicLabeledChannelUploads({ videos }: { videos: InvidiousVideo[] }) {
               to={`/watch?v=${encodeURIComponent(v.videoId)}`}
               className="group block w-[min(88vw,200px)] shrink-0 snap-start"
             >
-              <div className="relative overflow-hidden rounded-[12px] bg-bg-3">
+              <div className="relative overflow-hidden rounded-card bg-bg-3">
                 <img
                   src={thumb}
                   alt=""
@@ -2459,6 +2555,7 @@ export default function Music({ embedded = false }: { embedded?: boolean } = {})
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const playQueue = useQueueStore((state) => state.playQueue)
+  const activatePlayer = usePlayerStore((s) => s.activatePlayer)
   const query = (searchParams.get('q') || '').trim()
   const albumRailRef = useRef<HTMLDivElement | null>(null)
   const playlistRailRef = useRef<HTMLDivElement | null>(null)
@@ -2503,16 +2600,12 @@ export default function Music({ embedded = false }: { embedded?: boolean } = {})
   const [sourceFilter, setSourceFilter] = useState<SourceFilter | null>(null)
   const tagOrganizerOpen = useMusicPanel((s) => s.tagOrganizerOpen)
   const setTagOrganizerOpen = useMusicPanel((s) => s.setTagOrganizerOpen)
+  const sidebarSelectedTagId = useMusicPanel((s) => s.selectedTagId)
   const [tagAddPanelOpen, setTagAddPanelOpen] = useState(false)
   const [groupDropdownOpen, setGroupDropdownOpen] = useState(false)
   const [groupCreatorOpen, setGroupCreatorOpen] = useState(false)
   const [groupRenameOpen, setGroupRenameOpen] = useState(false)
-  const [groupRenameDraft, setGroupRenameDraft] = useState('')
-  const [groupDraftName, setGroupDraftName] = useState('')
   const [tagCreateTarget, setTagCreateTarget] = useState<TagCreateTarget | null>(null)
-  const [tagDraftName, setTagDraftName] = useState('')
-  const [tagActionBusy, setTagActionBusy] = useState(false)
-  const [tagActionError, setTagActionError] = useState<string | null>(null)
   const [libraryKey, setLibraryKey] = useState(0)
   const [visibleLibraryItems, setVisibleLibraryItems] = useState<MusicLibraryItem[]>([])
   const [visibleLibraryTotal, setVisibleLibraryTotal] = useState(0)
@@ -2523,10 +2616,22 @@ export default function Music({ embedded = false }: { embedded?: boolean } = {})
   const rowRefs = useRef<Record<string, HTMLDivElement | null>>({})
   const [rowScrollState, setRowScrollState] = useState<Record<string, { canPrev: boolean; canNext: boolean }>>({})
   const [musicLabeledSubVideos, setMusicLabeledSubVideos] = useState<InvidiousVideo[]>([])
+  const [songSearch, setSongSearch] = useState('')
+  const [songSort, setSongSort] = useState<LibrarySortOrder>('plays')
 
   useEffect(() => {
     api.musicGenres().then(setGenres).catch(() => {})
   }, [])
+
+  // Sync sidebar selection → local filter. Guard on musicTags so the group-sync
+  // effect doesn't clear activeTagId before the tag tree has loaded.
+  useEffect(() => {
+    if (sidebarSelectedTagId !== null && musicTags.length === 0) return
+    setActiveTagId(sidebarSelectedTagId)
+    setPlaylistFilter(null)
+    setSourceFilter(null)
+    if (sidebarSelectedTagId !== null) setFeedSubsection('songs')
+  }, [sidebarSelectedTagId, musicTags])
 
   useEffect(() => {
     api.musicTags().then((data) => {
@@ -2638,7 +2743,7 @@ export default function Music({ embedded = false }: { embedded?: boolean } = {})
     setPlaylistResults([])
     setAlbumGroups([])
     setArtistMatch(null)
-    api.musicSearch(query, 1)
+    cachedMusicSearch(query, 1)
       .then((data) => {
         setArtistMatch(data.artist ?? null)
         setTrackMatches(data.tracks ?? [])
@@ -2654,7 +2759,7 @@ export default function Music({ embedded = false }: { embedded?: boolean } = {})
     pageRef.current++
     setSearchLoading(true)
     try {
-      const more = await api.musicSearch(query, pageRef.current)
+      const more = await cachedMusicSearch(query, pageRef.current)
       if (more.artist) setArtistMatch((current) => current ?? more.artist ?? null)
       if (more.tracks?.length) setTrackMatches((current) => current.length ? current : more.tracks)
       setSearchResults(prev => [...prev, ...(more.videos ?? [])])
@@ -2768,8 +2873,18 @@ export default function Music({ embedded = false }: { embedded?: boolean } = {})
       if (!first) {
         throw new Error('No playable songs found for this tag.')
       }
+      const firstItem = items.find((i) => toMusicQueueItem(i).videoId === first.videoId)
+      if (firstItem) {
+        activatePlayer(firstItem.video_id, {
+          title: libraryItemTitle(firstItem),
+          thumbnail: firstItem.thumbnail,
+          mediaKind: 'music',
+          artist: firstItem.artist || cleanYouTubeAuthor(firstItem.author) || undefined,
+          duration: firstItem.duration,
+          preferClientNowPlaying: true,
+        })
+      }
       playQueue(nextQueue, 0, source)
-      navigate(`/watch?v=${encodeURIComponent(first.videoId)}`)
     } catch (error) {
       setTagQueueError(error instanceof Error ? error.message : 'Failed to queue this tag')
     } finally {
@@ -2777,166 +2892,40 @@ export default function Music({ embedded = false }: { embedded?: boolean } = {})
     }
   }
 
-  function openGroupCreator(options?: { expandDropdown?: boolean }) {
-    const expandDropdown = options?.expandDropdown ?? true
-    if (expandDropdown) {
-      setGroupDropdownOpen(true)
-    } else {
-      setGroupDropdownOpen(false)
+  async function handlePlayFromTagItem(clickedItem: MusicLibraryItem) {
+    if (!activeTag) return
+    try {
+      const items = await fetchCurrentTagItems(activeTag)
+      const queueItems = items.map(toMusicQueueItem)
+      const startIndex = Math.max(0, items.findIndex((i) => i.id === clickedItem.id))
+      const source = buildTagQueueSource(
+        activeTag,
+        findTagTrail(musicTags, activeTag.id) ?? [activeTag],
+        libraryMode,
+        queueItems.length,
+        playlistFilter,
+        sourceFilter,
+        activeGenre,
+      )
+      activatePlayer(clickedItem.video_id, {
+        title: libraryItemTitle(clickedItem),
+        thumbnail: clickedItem.thumbnail,
+        mediaKind: 'music',
+        artist: clickedItem.artist || cleanYouTubeAuthor(clickedItem.author) || undefined,
+        duration: clickedItem.duration,
+        preferClientNowPlaying: true,
+      })
+      playQueue(queueItems, startIndex, source)
+    } catch (error) {
+      console.error('Failed to play from item:', error)
     }
-    setGroupCreatorOpen(true)
-    setGroupDraftName('')
-    setGroupRenameOpen(false)
-    setGroupRenameDraft('')
-    setTagCreateTarget(null)
-    setTagDraftName('')
-    setTagActionError(null)
   }
 
-  function closeGroupCreator() {
-    setGroupCreatorOpen(false)
-    setGroupDraftName('')
-  }
-
-  function openGroupRename() {
-    if (!activeTagGroup) return
-    openGroupRenameFor(activeTagGroup)
-  }
-
-  function openGroupRenameFor(group: MusicTagGroup) {
-    setActiveTagGroupId(group.id)
-    closeGroupCreator()
-    setGroupDropdownOpen(false)
-    setGroupRenameOpen(true)
-    setGroupRenameDraft(group.name)
-    setTagActionError(null)
-  }
-
-  function closeGroupRename() {
-    setGroupRenameOpen(false)
-    setGroupRenameDraft('')
-  }
-
-  function openTagCreator(groupId: number, parentId: number | null, rowKey: string) {
-    closeGroupCreator()
-    closeGroupRename()
-    setTagCreateTarget({ groupId, parentId, rowKey })
-    setTagDraftName('')
-    setTagActionError(null)
-  }
-
-  function closeTagCreator() {
-    setTagCreateTarget(null)
-    setTagDraftName('')
-  }
-
-  function selectTagGroup(groupId: number) {
-    setActiveTagGroupId(groupId)
-    setGroupDropdownOpen(false)
-    closeGroupCreator()
-    closeGroupRename()
-    if (activeTagId != null) {
-      const trail = findTagTrail(musicTags, activeTagId)
-      if (!trail || trail[trail.length - 1]?.group_id !== groupId) {
-        setActiveTagId(null)
-      }
-    }
-    setPlaylistFilter(null)
-    setSourceFilter(null)
-    closeTagCreator()
-    setTagActionError(null)
-  }
-
-  function selectTag(tagId: number | null) {
-    setActiveTagId(tagId)
-    if (tagId != null) {
-      const trail = findTagTrail(musicTags, tagId)
-      if (trail) setActiveTagGroupId(trail[trail.length - 1]?.group_id ?? null)
-    }
-    setPlaylistFilter(null)
-    setSourceFilter(null)
-    closeTagCreator()
-    setTagActionError(null)
-  }
 
   function handleTagsChanged(nextTags: MusicTagsResponse) {
     setMusicTagGroups(nextTags.groups)
     setMusicTags(nextTags.tags)
     setLibraryKey((current) => current + 1)
-  }
-
-  async function refreshMusicTags() {
-    const nextTags = await api.musicTags()
-    handleTagsChanged(nextTags)
-    return nextTags
-  }
-
-  async function handleCreateGroup() {
-    const trimmed = groupDraftName.trim()
-    if (!trimmed) {
-      setTagActionError('Enter a name for the new metatag.')
-      return
-    }
-    setTagActionBusy(true)
-    setTagActionError(null)
-    try {
-      const created = await api.createMusicTagGroup({ name: trimmed })
-      await refreshMusicTags()
-      setActiveTagGroupId(created.id)
-      setActiveTagId(null)
-      closeGroupCreator()
-      closeGroupRename()
-    } catch (error) {
-      setTagActionError(error instanceof Error ? error.message : 'Failed to create metatag')
-    } finally {
-      setTagActionBusy(false)
-    }
-  }
-
-  async function handleRenameGroup() {
-    if (!activeTagGroup) return
-    const trimmed = groupRenameDraft.trim()
-    if (!trimmed) {
-      setTagActionError('Enter a name for the metatag.')
-      return
-    }
-    setTagActionBusy(true)
-    setTagActionError(null)
-    try {
-      await api.updateMusicTagGroup(activeTagGroup.id, { name: trimmed })
-      await refreshMusicTags()
-      closeGroupRename()
-    } catch (error) {
-      setTagActionError(error instanceof Error ? error.message : 'Failed to rename metatag')
-    } finally {
-      setTagActionBusy(false)
-    }
-  }
-
-  async function handleCreateTag() {
-    if (!tagCreateTarget) return
-    const trimmed = tagDraftName.trim()
-    if (!trimmed) {
-      setTagActionError('Enter a name for the new tag.')
-      return
-    }
-    setTagActionBusy(true)
-    setTagActionError(null)
-    try {
-      const created = await api.createMusicTag({
-        name: trimmed,
-        parent_id: tagCreateTarget.parentId,
-        group_id: tagCreateTarget.groupId,
-      })
-      await refreshMusicTags()
-      setActiveTagGroupId(tagCreateTarget.groupId)
-      setActiveTagId(created.id)
-      closeTagCreator()
-    } catch (error) {
-      setTagActionError(error instanceof Error ? error.message : 'Failed to create tag')
-    } finally {
-      setTagActionBusy(false)
-    }
   }
 
   async function handleAlbumRating(group: MusicAlbumGroup, value: number) {
@@ -3038,7 +3027,6 @@ export default function Music({ embedded = false }: { embedded?: boolean } = {})
       selectedTagGroupId === activeTagGroup.id ? selectedTagTrail : [],
     )
     : []
-  const orderedTagGroups = orderTagGroups(musicTagGroups, tagSort)
   const normalizedTagSearch = tagSearchQuery.trim().toLowerCase()
   const searchMatches = activeTagGroup
     ? orderTagNodes(
@@ -3071,37 +3059,6 @@ export default function Music({ embedded = false }: { embedded?: boolean } = {})
     })
   }
 
-  function setRowRef(rowKey: string) {
-    return (node: HTMLDivElement | null) => {
-      rowRefs.current[rowKey] = node
-      if (node) {
-        requestAnimationFrame(() => updateRowScrollState(rowKey))
-      }
-    }
-  }
-
-  function scrollTagRow(rowKey: string, direction: 'prev' | 'next') {
-    const node = rowRefs.current[rowKey]
-    if (!node) return
-    const items = Array.from(node.querySelectorAll<HTMLElement>('[data-scroll-item="true"]'))
-    if (items.length === 0) return
-    const currentLeft = node.scrollLeft
-    const tolerance = 4
-    let target = direction === 'next'
-      ? Math.max(0, node.scrollWidth - node.clientWidth)
-      : 0
-    if (direction === 'next') {
-      const nextItem = items.find((item) => item.offsetLeft > currentLeft + tolerance)
-      if (nextItem) target = nextItem.offsetLeft
-    } else {
-      const previousItems = items.filter((item) => item.offsetLeft < currentLeft - tolerance)
-      const previousItem = previousItems[previousItems.length - 1]
-      if (previousItem) target = previousItem.offsetLeft
-    }
-    node.scrollTo({ left: target, behavior: 'smooth' })
-    requestAnimationFrame(() => updateRowScrollState(rowKey))
-  }
-
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
       Object.keys(rowRefs.current).forEach((rowKey) => updateRowScrollState(rowKey))
@@ -3117,7 +3074,7 @@ export default function Music({ embedded = false }: { embedded?: boolean } = {})
   }, [activeTagGroup, activeTagRows, groupCreatorOpen, groupRenameOpen, tagAddPanelOpen, tagCreateTarget, tagSearchQuery, tagSort, visibleTagRows])
 
   return (
-    <div className="page-container">
+    <div className="page-container pt-3 sm:pt-4">
       {isSearchView ? (
         <>
           <div className="mb-5 flex items-center gap-3">
@@ -3173,7 +3130,7 @@ export default function Music({ embedded = false }: { embedded?: boolean } = {})
                           <button
                             key={option.id}
                             type="button"
-                            className={`rounded-full border px-2.5 py-0.5 text-[11px] transition-colors ${albumOrder === option.id ? 'border-transparent bg-accent text-white' : 'border-border text-text-2 hover:text-text'}`}
+                            className={`rounded-full border px-2.5 py-0.5 text-[11px] transition-colors ${albumOrder === option.id ? 'border-transparent bg-accent text-on-accent' : 'border-border text-text-2 hover:text-text'}`}
                             onClick={() => setAlbumOrder(option.id)}
                           >
                             {option.label}
@@ -3200,7 +3157,7 @@ export default function Music({ embedded = false }: { embedded?: boolean } = {})
                 </section>
               )}
               {playlistResults.length > 0 && (
-                <details className="mb-6 rounded-[18px] border border-border bg-bg-2/60 px-4 py-3">
+                <details className="mb-6 rounded-panel border border-border bg-bg-2/60 px-4 py-3">
                   <summary className="cursor-pointer select-none text-[12px] font-semibold text-text">
                     All playlist results ({playlistResults.length})
                   </summary>
@@ -3273,12 +3230,8 @@ export default function Music({ embedded = false }: { embedded?: boolean } = {})
 
           <MusicLabeledChannelUploads videos={musicLabeledSubVideos} />
 
-          <section className="mb-5 bg-bg-2/82">
-            <div
-              className="flex border-b border-border"
-              role="tablist"
-              aria-label="Library view"
-            >
+          <div className="flex items-center justify-between border-b border-border">
+            <div className="flex" role="tablist" aria-label="Library view">
               {(['seed', 'recommended'] as const).map((mode) => {
                 const selected = libraryMode === mode
                 return (
@@ -3288,390 +3241,226 @@ export default function Music({ embedded = false }: { embedded?: boolean } = {})
                     role="tab"
                     aria-selected={selected}
                     className={[
-                      'flex flex-1 items-center justify-center gap-2 py-3 text-[13px] font-semibold tracking-tight transition-colors border-b-2 sm:py-3.5 sm:text-[14px]',
-                      selected
-                        ? 'border-accent text-text'
-                        : 'border-transparent text-text-2 hover:text-text',
+                      'flex items-center gap-2 rounded-none border-0 border-b-2 bg-transparent px-4 py-3 text-[13px] font-semibold tracking-tight transition-colors hover:bg-transparent sm:text-[14px]',
+                      selected ? 'border-accent text-text' : 'border-transparent text-text-2 hover:text-text',
                     ].join(' ')}
                     onClick={() => setMode(mode)}
                   >
                     {mode === 'seed' ? (
                       <>
-                        <svg viewBox="0 0 16 16" className="h-[15px] w-[15px] shrink-0" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <svg viewBox="0 0 16 16" className="h-[14px] w-[14px] shrink-0" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                           <path d="M2 4h9M2 8h9M2 12h5" />
                           <path d="M13 5v6" />
                           <path d="M11 8.5l2-2.5 2 2.5" />
                         </svg>
-                        Feed
+                        Library
                       </>
                     ) : (
                       <>
-                        <svg viewBox="0 0 16 16" className="h-[15px] w-[15px] shrink-0" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <svg viewBox="0 0 16 16" className="h-[14px] w-[14px] shrink-0" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                           <path d="M8 1v2M8 13v2M1 8h2M13 8h2" />
                           <path d="M3.22 3.22l1.42 1.42M11.36 11.36l1.42 1.42M3.22 12.78l1.42-1.42M11.36 4.64l1.42-1.42" />
                           <circle cx="8" cy="8" r="2.5" />
                         </svg>
-                        For you
+                        Feed
                       </>
                     )}
                   </button>
                 )
               })}
             </div>
+            <div className="flex" role="tablist" aria-label="Browse section">
+              {(['all', 'artists', 'albums', 'songs'] as FeedSubsection[]).map((sub) => {
+                const selected = feedSubsection === sub
+                const label = sub === 'all' ? 'All' : sub === 'artists' ? 'Artists' : sub === 'albums' ? 'Albums' : 'Songs'
+                return (
+                  <button
+                    key={sub}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    aria-label={label}
+                    title={label}
+                    className={[
+                      'flex items-center justify-center rounded-none border-0 border-b-2 bg-transparent px-3.5 py-3 transition-colors hover:bg-transparent',
+                      selected ? 'border-accent text-text' : 'border-transparent text-text-2 hover:text-text',
+                    ].join(' ')}
+                    onClick={() => setFeedSubsection(sub)}
+                  >
+                    {sub === 'all' ? (
+                      <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <rect x="3" y="3" width="7" height="7" rx="1.5" />
+                        <rect x="14" y="3" width="7" height="7" rx="1.5" />
+                        <rect x="3" y="14" width="7" height="7" rx="1.5" />
+                        <rect x="14" y="14" width="7" height="7" rx="1.5" />
+                      </svg>
+                    ) : sub === 'artists' ? (
+                      <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <circle cx="12" cy="8" r="4" />
+                        <path d="M4 20c0-4 3.6-7 8-7s8 3 8 7" />
+                      </svg>
+                    ) : sub === 'albums' ? (
+                      <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <circle cx="12" cy="12" r="9" />
+                        <circle cx="12" cy="12" r="3" />
+                      </svg>
+                    ) : (
+                      <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="M9 18V5l12-2v13" />
+                        <circle cx="6" cy="18" r="3" />
+                        <circle cx="18" cy="16" r="3" />
+                      </svg>
+                    )}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
 
-            <div
-                className="flex border-b border-border/90 bg-bg-3/15"
-                role="tablist"
-                aria-label="Browse artists, albums, or songs"
-              >
-                {(['artists', 'albums', 'songs'] as const).map((sub) => {
-                  const selected = feedSubsection === sub
-                  const label = sub === 'artists' ? 'Artists' : sub === 'albums' ? 'Albums' : 'Songs'
-                  return (
-                    <button
-                      key={sub}
-                      type="button"
-                      role="tab"
-                      aria-selected={selected}
-                      className={[
-                        'flex flex-1 items-center justify-center gap-1.5 py-2.5 text-[12px] font-semibold tracking-tight transition-colors border-b-2 sm:text-[13px]',
-                        selected
-                          ? 'border-accent text-text'
-                          : 'border-transparent text-text-2 hover:text-text',
-                      ].join(' ')}
-                      onClick={() => setFeedSubsection(sub)}
-                    >
-                      {label}
-                    </button>
-                  )
-                })}
-              </div>
+          <div className="flex min-h-0">
+            <div className="min-w-0 flex-1 px-4 py-4">
+              {feedSubsection === 'all' && (
+                <MusicAllBrowse
+                  tagId={activeTagId}
+                  libraryMode={libraryMode}
+                  activeTag={activeTag}
+                  activeGenre={activeGenre}
+                  playlistFilter={playlistFilter}
+                  sourceFilter={sourceFilter}
+                  libraryKey={libraryKey}
+                  songSearch={songSearch}
+                  songSort={songSort}
+                  onShowSection={setFeedSubsection}
+                  onFocusPlaylist={handleFocusPlaylist}
+                  onFocusSource={handleFocusSource}
+                  onItemsChanged={handleLibraryItemsChanged}
+                  onLibraryChanged={() => setLibraryKey((current) => current + 1)}
+                />
+              )}
 
-            <div className="px-4 py-4">
               {feedSubsection === 'artists' ? (
                 <MusicFeedArtistsBrowse tagId={activeTagId} libraryMode={libraryMode} />
               ) : null}
+
               {feedSubsection === 'albums' ? (
                 <MusicFeedAlbumsBrowse tagId={activeTagId} libraryMode={libraryMode} />
               ) : null}
-              {feedSubsection === 'songs' ? (
-              <>
-              <div className="flex items-center gap-2">
-                <div
-                  ref={groupDropdownRef}
-                  className={`relative shrink-0 ${groupDropdownOpen ? 'z-[100]' : ''}`}
-                >
-                  {groupRenameOpen && activeTagGroup ? (
-                    <InlineCreateChip
-                      value={groupRenameDraft}
-                      placeholder="Rename metatag"
-                      busy={tagActionBusy}
-                      submitLabel="Save"
-                      onChange={setGroupRenameDraft}
-                      onSubmit={() => void handleRenameGroup()}
-                      onCancel={closeGroupRename}
-                    />
-                  ) : (
-                    <div className="flex items-center gap-2">
+
+              {feedSubsection === 'songs' && (
+                <>
+                  {playlistFilter && (
+                    <div className="mb-3 flex flex-wrap items-center gap-2 text-[11px] text-text-2">
+                      <span>Showing songs from {playlistFilter.label}</span>
                       <button
-                        type="button"
-                        className="inline-flex min-w-[120px] max-w-[220px] items-center gap-2 rounded-[16px] border border-border bg-bg-3/38 px-3 py-2 text-left text-[12px] text-text transition-colors hover:border-accent/35 hover:bg-bg-3/68"
-                        onClick={() => setGroupDropdownOpen((current) => !current)}
+                        className="rounded-full border border-border px-2 py-0.5 hover:text-text"
+                        onClick={() => setPlaylist(null)}
                       >
-                        <span className="truncate font-semibold">{activeTagGroup?.name ?? 'Choose metatag'}</span>
-                        {activeTagGroup && (
-                          <span className="shrink-0 text-[11px] text-text-2/70">
-                            {activeTag
-                              ? `${selectedTagTrail.map((t) => t.name).join(' / ')} · ${activeTag.item_count} songs`
-                              : `${activeTagGroup.tag_count} tag${activeTagGroup.tag_count === 1 ? '' : 's'}`}
-                          </span>
-                        )}
-                        <span className="ml-auto shrink-0 text-[11px] text-text-2">{groupDropdownOpen ? '▴' : '▾'}</span>
+                        Clear playlist
                       </button>
                     </div>
                   )}
-                  {groupDropdownOpen && !groupRenameOpen && (
-                    <div className="absolute left-0 top-full z-[110] mt-2 w-max min-w-[280px] max-w-[min(420px,calc(100vw-2rem))] rounded-[20px] border border-border bg-bg-2 p-3 shadow-[0_16px_48px_rgba(0,0,0,0.32)]">
-                      <div className="max-h-[280px] overflow-y-auto pr-1">
-                        <div className="flex flex-col gap-1.5">
-                          {orderedTagGroups.map((group) => {
-                            const selected = activeTagGroup?.id === group.id
-                            return (
-                              <div key={group.id} className="group/item relative flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  className={[
-                                    'flex min-w-0 flex-1 items-center gap-2 rounded-[14px] border px-3 py-2 text-left text-[11px] transition-colors',
-                                    selected
-                                      ? 'border-transparent bg-accent text-white'
-                                      : 'border-border bg-bg-3/28 text-text hover:border-accent/35 hover:bg-bg-3/58',
-                                  ].join(' ')}
-                                  onClick={() => selectTagGroup(group.id)}
-                                >
-                                  <span className="truncate font-semibold">{group.name}</span>
-                                  <span className={`ml-auto shrink-0 rounded-full px-2 py-0.5 text-[10px] ${selected ? 'bg-white/20 text-white' : 'bg-bg text-text-2'}`}>
-                                    {group.tag_count} tags
-                                  </span>
-                                </button>
-                                <button
-                                  type="button"
-                                  title={`Rename "${group.name}"`}
-                                  className="absolute right-1 top-1/2 -translate-y-1/2 flex h-6 w-6 items-center justify-center rounded-full border-0 bg-bg-2/90 text-text-2 opacity-0 transition-opacity hover:text-text group-hover/item:opacity-100"
-                                  onClick={(e) => { e.stopPropagation(); openGroupRenameFor(group) }}
-                                >
-                                  <svg viewBox="0 0 16 16" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-                                    <path d="M11 2.5a1.414 1.414 0 0 1 2 2L5 13H3v-2L11 2.5z" />
-                                  </svg>
-                                </button>
-                              </div>
-                            )
-                          })}
-                        </div>
-                      </div>
-                      <div className="mt-3 border-t border-border/70 pt-3">
-                        {groupCreatorOpen ? (
-                          <InlineCreateChip
-                            value={groupDraftName}
-                            placeholder="New metatag"
-                            busy={tagActionBusy}
-                            submitLabel="Create"
-                            onChange={setGroupDraftName}
-                            onSubmit={() => void handleCreateGroup()}
-                            onCancel={closeGroupCreator}
-                          />
-                        ) : (
-                          <button
-                            type="button"
-                            className="inline-flex min-h-9 items-center gap-2 rounded-full border border-dashed border-border/80 bg-bg-3/28 px-3 py-1.5 text-[11px] text-text-2 transition-colors hover:border-accent/35 hover:text-text"
-                            disabled={tagActionBusy}
-                            onClick={() => openGroupCreator()}
-                          >
-                            <span className="text-[15px] font-medium leading-none">+</span>
-                            <span>New metatag</span>
-                          </button>
-                        )}
-                      </div>
+
+                  {sourceFilter && (
+                    <div className="mb-3 flex flex-wrap items-center gap-2 text-[11px] text-text-2">
+                      <span>Showing recommendations from {sourceFilter.label}</span>
+                      <button
+                        className="rounded-full border border-border px-2 py-0.5 hover:text-text"
+                        onClick={() => setSourceFilter(null)}
+                      >
+                        Clear source
+                      </button>
                     </div>
                   )}
-                </div>
 
-                <div className="flex min-w-0 flex-1 items-center gap-2">
-                  <input
-                    type="text"
-                    value={tagSearchQuery}
-                    onChange={(event) => setTagSearchQuery(event.target.value)}
-                    placeholder={activeTagGroup ? `Search in ${activeTagGroup.name}` : 'Choose a metatag first'}
-                    disabled={!activeTagGroup}
-                    className="min-w-0 flex-1 rounded-[14px] border border-border bg-bg-3/28 px-3 py-2 text-[12px] text-text outline-none transition-colors placeholder:text-text-2 focus:border-accent/35 disabled:cursor-not-allowed disabled:opacity-60"
-                  />
-                  <button
-                    type="button"
-                    title={`Sort: ${TAG_SORT_OPTIONS.find((o) => o.id === tagSort)?.label}`}
-                    onClick={() => {
-                      const idx = TAG_SORT_OPTIONS.findIndex((o) => o.id === tagSort)
-                      setTagSort(TAG_SORT_OPTIONS[(idx + 1) % TAG_SORT_OPTIONS.length].id)
-                    }}
-                    className="shrink-0 rounded-[10px] border border-border bg-bg-3/28 px-2.5 py-2 text-[11px] text-text-2 transition-colors hover:border-accent/35 hover:text-text"
-                  >
-                    {TAG_SORT_OPTIONS.find((o) => o.id === tagSort)?.label}
-                  </button>
-                </div>
-              </div>
-
-              {activeTagGroup && visibleTagRows.map((row) => {
-                const rowKey = `${activeTagGroup.id}-${row.key}`
-                const orderedTags = orderTagNodes(row.tags, tagSort)
-                const scrollState = rowScrollState[rowKey] ?? { canPrev: false, canNext: orderedTags.length > 0 }
-                return (
-                <section key={rowKey} className="mt-4">
-                  <div
-                    ref={setRowRef(rowKey)}
-                    className="overflow-x-auto pb-1"
-                    onScroll={() => updateRowScrollState(rowKey)}
-                  >
-                    <div className="flex min-w-max gap-2">
-                      {orderedTags.length > 0 ? orderedTags.map((tag) => {
-                        const selected = row.selectedTagId === tag.id
-                        return (
-                          <div key={tag.id} data-scroll-item="true" className="flex-none">
-                            <button
-                              type="button"
-                              className={[
-                                'flex max-w-[300px] items-center gap-1.5 rounded-full border px-3 py-1.5 text-left transition-colors',
-                                selected
-                                  ? 'border-transparent bg-accent text-white shadow-[0_8px_18px_rgba(0,0,0,0.18)]'
-                                  : 'border-border bg-bg-3/45 text-text hover:border-accent/35 hover:bg-bg-3/72',
-                              ].join(' ')}
-                              onClick={() => {
-                                if (selected) {
-                                  selectTag(null)
-                                } else {
-                                  selectTag(tag.id)
-                                  if (normalizedTagSearch.length > 0) setTagSearchQuery('')
-                                }
-                              }}
-                            >
-                              <span className="truncate text-[11px] font-semibold">{tag.name}</span>
-                              {tag.children.length > 0 ? (
-                                <span className={`rounded-full px-1.5 py-0.5 text-[9px] ${selected ? 'bg-white/20 text-white' : 'bg-bg-2 text-text-2'}`}>
-                                  {tag.children.length}
-                                </span>
-                              ) : null}
-                              <span className={`rounded-full px-1.5 py-0.5 text-[9px] ${selected ? 'bg-white/20 text-white/90' : 'bg-bg-2 text-text-2'}`}>
-                                {tag.item_count} song{tag.item_count === 1 ? '' : 's'}
-                              </span>
-                              {tag.playlist_count > 0 ? (
-                                <span className={`rounded-full px-1.5 py-0.5 text-[9px] ${selected ? 'bg-white/20 text-white/90' : 'bg-bg-2 text-text-2'}`}>
-                                  {tag.playlist_count} playlist{tag.playlist_count === 1 ? '' : 's'}
-                                </span>
-                              ) : null}
-                            </button>
-                          </div>
-                        )
-                      }) : (
-                        <div data-scroll-item="true" className="flex min-h-9 min-w-[200px] flex-none items-center rounded-full border border-dashed border-border/80 bg-bg-3/22 px-3 py-1.5 text-[11px] text-text-2">
-                          {row.emptyLabel}
-                        </div>
-                      )}
-                      {normalizedTagSearch.length === 0 && (
-                        tagCreateTarget?.rowKey === row.key ? (
-                          <div data-scroll-item="true" className="flex-none">
-                            <InlineCreateChip
-                              value={tagDraftName}
-                              placeholder={row.parentId == null ? `New tag in ${activeTagGroup.name}` : 'New child tag'}
-                              busy={tagActionBusy}
-                              submitLabel="Add"
-                              onChange={setTagDraftName}
-                              onSubmit={() => void handleCreateTag()}
-                              onCancel={closeTagCreator}
-                            />
-                          </div>
-                        ) : (
+                  {activeTag ? (
+                    <div className="mb-3">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <h3 className="min-w-0 text-[18px] font-semibold leading-tight text-text">{activeTagLabel}</h3>
+                        <div className="flex shrink-0 flex-wrap items-center gap-2">
                           <button
                             type="button"
-                            data-scroll-item="true"
-                            className="flex h-[30px] flex-none items-center gap-1 rounded-full border border-dashed border-border/80 bg-bg-3/28 px-2.5 text-[10px] text-text-2 transition-colors hover:border-accent/35 hover:text-text disabled:cursor-not-allowed disabled:opacity-40"
-                            disabled={tagActionBusy}
-                            onClick={() => openTagCreator(activeTagGroup.id, row.parentId, row.key)}
-                            aria-label={row.parentId == null ? `Create tag in ${activeTagGroup.name}` : `Create tag inside ${row.label}`}
+                            className="flex items-center gap-2 rounded-full bg-accent px-4 py-2 text-[13px] font-semibold text-on-accent transition-colors hover:bg-accent-hover disabled:opacity-50"
+                            onClick={() => void handlePlayTag('play')}
+                            disabled={tagQueueBusy != null}
+                            title={libraryMode === 'recommended' ? 'Play recommendations' : 'Play tag'}
                           >
-                            + {row.parentId == null ? 'Add tag' : 'Add child'}
+                            <svg viewBox="0 0 16 16" fill="currentColor" className="h-4 w-4 shrink-0" aria-hidden="true">
+                              <path d="M4 3l9 5-9 5V3z" />
+                            </svg>
+                            {tagQueueBusy === 'play' ? 'Playing\u2026' : 'Play'}
                           </button>
-                        )
-                      )}
+                          <button
+                            type="button"
+                            className="flex items-center gap-2 rounded-full border border-border bg-transparent px-4 py-2 text-[13px] font-semibold text-text transition-colors hover:border-accent/40 hover:text-accent disabled:opacity-50"
+                            onClick={() => void handlePlayTag('shuffle')}
+                            disabled={tagQueueBusy != null}
+                            title={libraryMode === 'recommended' ? 'Shuffle recommendations' : 'Shuffle tag'}
+                          >
+                            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4 shrink-0" aria-hidden="true">
+                              <path d="M1 4h2a6 6 0 0 1 6 6v0a6 6 0 0 0 6 6" />
+                              <path d="M1 12h2a6 6 0 0 0 6-6v0a6 6 0 0 1 6-6" />
+                              <polyline points="13 2 15 4 13 6" />
+                              <polyline points="13 10 15 12 13 14" />
+                            </svg>
+                            {tagQueueBusy === 'shuffle' ? 'Shuffling\u2026' : 'Shuffle'}
+                          </button>
+                        </div>
+                      </div>
+                      {tagQueueError ? (
+                        <p className="mt-2 text-[12px] text-rose-400">{tagQueueError}</p>
+                      ) : null}
                     </div>
+                  ) : null}
+
+                  <div className="mb-3 flex items-center gap-2">
+                    <div className="relative min-w-0 flex-1">
+                      <svg viewBox="0 0 16 16" className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-text-2/50" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <circle cx="6.5" cy="6.5" r="4.5" />
+                        <path d="M10 10l3 3" />
+                      </svg>
+                      <input
+                        type="search"
+                        value={songSearch}
+                        onChange={(e) => setSongSearch(e.target.value)}
+                        placeholder="Search songs…"
+                        className="w-full rounded-card bg-bg-3/40 py-2.5 pl-9 pr-4 text-[13px] text-text placeholder-text-2/40 outline-none focus:bg-bg-3/60 focus:ring-1 focus:ring-accent/40"
+                      />
+                    </div>
+                    <select
+                      value={songSort}
+                      onChange={(e) => setSongSort(e.target.value as LibrarySortOrder)}
+                      className="shrink-0 rounded-card border border-border bg-bg-3/40 px-2.5 py-2.5 text-[12px] text-text outline-none focus:ring-1 focus:ring-accent/40"
+                      aria-label="Sort songs"
+                    >
+                      <option value="plays">Most played</option>
+                      <option value="added">Recently added</option>
+                      <option value="rating">Top rated</option>
+                      <option value="artist">Artist A–Z</option>
+                      <option value="album">Album A–Z</option>
+                    </select>
                   </div>
-                </section>
-                )
-              })}
-
-              {tagActionError && (
-                <div className="mt-4 rounded-[16px] border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-[12px] text-rose-200">
-                  {tagActionError}
-                </div>
+                  <LibrarySection
+                    key={`${libraryKey}-${activeGenre}-${libraryMode}-${playlistFilter?.id ?? ''}-${sourceFilter?.id ?? ''}-${activeTagId ?? ''}-${songSearch}-${songSort}`}
+                    genre={activeGenre}
+                    mode={libraryMode}
+                    playlist={playlistFilter}
+                    source={sourceFilter}
+                    tag={activeTag}
+                    q={songSearch || undefined}
+                    sort={songSort}
+                    feedbackCategory={activeTag?.name || activeGenre || ''}
+                    onFocusPlaylist={handleFocusPlaylist}
+                    onFocusSource={handleFocusSource}
+                    onItemsChanged={handleLibraryItemsChanged}
+                    onLibraryChanged={() => setLibraryKey((current) => current + 1)}
+                    onPlayItem={activeTag ? handlePlayFromTagItem : undefined}
+                  />
+                </>
               )}
-              </>
-              ) : null}
             </div>
-          </section>
 
-          {feedSubsection === 'songs' && (
-          <>
-          {playlistFilter && (
-            <div className="mb-3 flex flex-wrap items-center gap-2 text-[11px] text-text-2">
-              <span>Showing songs from {playlistFilter.label}</span>
-              <button
-                className="rounded-full border border-border px-2 py-0.5 hover:text-text"
-                onClick={() => setPlaylist(null)}
-              >
-                Clear playlist
-              </button>
-            </div>
-          )}
+          </div>
 
-          {sourceFilter && (
-            <div className="mb-3 flex flex-wrap items-center gap-2 text-[11px] text-text-2">
-              <span>Showing recommendations from {sourceFilter.label}</span>
-              <button
-                className="rounded-full border border-border px-2 py-0.5 hover:text-text"
-                onClick={() => setSourceFilter(null)}
-              >
-                Clear source
-              </button>
-            </div>
-          )}
-
-          {genres.length > 0 && (
-            <div className="mb-3 flex flex-wrap gap-1.5">
-              <button
-                className={`rounded-full border px-2.5 py-0.5 text-[11px] transition-colors ${activeGenre === null ? 'border-transparent bg-accent text-white' : 'border-border text-text-2 hover:text-text'}`}
-                onClick={() => setActiveGenre(null)}
-              >All genres</button>
-              {genres.map(g => (
-                <button
-                  key={g}
-                  className={`rounded-full border px-2.5 py-0.5 text-[11px] transition-colors ${activeGenre === g ? 'border-transparent bg-accent text-white' : 'border-border text-text-2 hover:text-text'}`}
-                  onClick={() => setActiveGenre(g)}
-                >{g}</button>
-              ))}
-            </div>
-          )}
-
-          {activeTag ? (
-            <div className="mb-3">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <h3 className="min-w-0 text-[18px] font-semibold leading-tight text-text">{activeTagLabel}</h3>
-                <div className="flex shrink-0 flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    className="flex items-center gap-2 rounded-full bg-accent px-4 py-2 text-[13px] font-semibold text-white transition-colors hover:bg-accent-hover disabled:opacity-50"
-                    onClick={() => void handlePlayTag('play')}
-                    disabled={tagQueueBusy != null}
-                    title={libraryMode === 'recommended' ? 'Play recommendations' : 'Play tag'}
-                  >
-                    <svg viewBox="0 0 16 16" fill="currentColor" className="h-4 w-4 shrink-0" aria-hidden="true">
-                      <path d="M4 3l9 5-9 5V3z" />
-                    </svg>
-                    {tagQueueBusy === 'play' ? 'Playing…' : 'Play'}
-                  </button>
-                  <button
-                    type="button"
-                    className="flex items-center gap-2 rounded-full border border-border bg-transparent px-4 py-2 text-[13px] font-semibold text-text transition-colors hover:border-accent/40 hover:text-accent disabled:opacity-50"
-                    onClick={() => void handlePlayTag('shuffle')}
-                    disabled={tagQueueBusy != null}
-                    title={libraryMode === 'recommended' ? 'Shuffle recommendations' : 'Shuffle tag'}
-                  >
-                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4 shrink-0" aria-hidden="true">
-                      <path d="M1 4h2a6 6 0 0 1 6 6v0a6 6 0 0 0 6 6" />
-                      <path d="M1 12h2a6 6 0 0 0 6-6v0a6 6 0 0 1 6-6" />
-                      <polyline points="13 2 15 4 13 6" />
-                      <polyline points="13 10 15 12 13 14" />
-                    </svg>
-                    {tagQueueBusy === 'shuffle' ? 'Shuffling…' : 'Shuffle'}
-                  </button>
-                </div>
-              </div>
-              {tagQueueError ? (
-                <p className="mt-2 text-[12px] text-rose-400">{tagQueueError}</p>
-              ) : null}
-            </div>
-          ) : null}
-
-          <LibrarySection
-            key={`${libraryKey}-${activeGenre}-${libraryMode}-${playlistFilter?.id ?? ''}-${sourceFilter?.id ?? ''}-${activeTagId ?? ''}`}
-            genre={activeGenre}
-            mode={libraryMode}
-            playlist={playlistFilter}
-            source={sourceFilter}
-            tag={activeTag}
-            feedbackCategory={activeTag?.name || activeGenre || ''}
-            onFocusPlaylist={handleFocusPlaylist}
-            onFocusSource={handleFocusSource}
-            onItemsChanged={handleLibraryItemsChanged}
-            onLibraryChanged={() => setLibraryKey((current) => current + 1)}
-          />
-        </>
-      )}
         </>
       )}
 

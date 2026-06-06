@@ -25,7 +25,7 @@ function SeedChip({ seed, onRemove }: { seed: Seed; onRemove: () => void }) {
     <span className="inline-flex items-center gap-1 text-[11px] bg-bg-3 border border-border px-2 py-0.5 rounded-full">
       <span className="text-text-2">{icon}</span>
       <span className="max-w-[140px] truncate">{seed.label}</span>
-      <button onClick={onRemove} className="text-text-2 hover:text-text ml-0.5">✕</button>
+      <button onClick={onRemove} className="ghost text-text-2 hover:text-text ml-0.5">✕</button>
     </span>
   )
 }
@@ -286,7 +286,7 @@ export default function Explore({ embedded = false }: ExploreProps) {
             >
               <span className="text-[11px] text-text-2 w-5 text-right shrink-0">{i + 1}</span>
               {r.thumbnail && (
-                <img src={r.thumbnail} alt="" className="w-20 h-[45px] object-cover rounded shrink-0 bg-bg-3" />
+                <img src={r.thumbnail} alt="" className="w-20 h-[45px] object-cover rounded shrink-0 bg-bg-3" loading="lazy" />
               )}
               <div className="flex-1 min-w-0">
                 <p className="text-[13px] leading-snug truncate group-hover:text-accent">

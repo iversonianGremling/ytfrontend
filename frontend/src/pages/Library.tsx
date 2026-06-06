@@ -5,12 +5,10 @@ import Subscriptions from './Subscriptions'
 import Playlists from './Playlists'
 import Categories from './Categories'
 import { CollectionsToolsDeck } from '../components/CollectionTools'
-import Music from './Music'
-import CollectionStatsTab from '../components/CollectionStatsTab'
 import { SectionCard, SegmentedBar } from '../components/PageChrome'
 
-type PrimaryTab = 'activity' | 'collections' | 'music'
-type CollectionTab = 'subscriptions' | 'playlists' | 'categories' | 'import' | 'stats'
+type PrimaryTab = 'activity' | 'collections'
+type CollectionTab = 'subscriptions' | 'playlists' | 'categories' | 'import'
 
 interface LibraryProps {
   initialPrimary?: PrimaryTab
@@ -39,7 +37,7 @@ export default function Library({
 
   return (
     <div className="page-container">
-      <SectionCard>
+      <SectionCard className="!p-0 overflow-hidden">
         <div className="flex flex-col gap-3">
           <SegmentedBar
             value={primary}
@@ -53,7 +51,7 @@ export default function Library({
                 label: (
                   <span className="inline-flex items-center justify-center gap-2">
                     <span aria-hidden="true" className="text-[14px] leading-none">◷</span>
-                    <span>Activity</span>
+                    <span>History</span>
                   </span>
                 ),
               },
@@ -66,27 +64,40 @@ export default function Library({
                   </span>
                 ),
               },
-              {
-                id: 'music',
-                label: (
-                  <span className="inline-flex items-center justify-center gap-2">
-                    <span>Music</span>
-                  </span>
-                ),
-              },
             ]}
           />
 
           {primary === 'collections' ? (
-            <div className="flex flex-col gap-2 border-t border-border/70 pt-3">
-              <span className="text-[10px] font-medium uppercase tracking-[0.18em] text-text-2">Collections</span>
+            <div className="border-t border-border/70">
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                <div className="inline-flex flex-wrap items-center gap-1 rounded-[18px] border border-border/80 bg-bg-2/80 p-1">
+                <div className="inline-flex flex-wrap items-center gap-0">
                   {([
-                    ['subscriptions', 'Subscriptions'],
-                    ['playlists', 'Playlists'],
-                    ['categories', 'Categories'],
-                  ] as const).map(([value, label]) => {
+                    ['subscriptions', 'Subscriptions', (
+                      <svg viewBox="0 0 24 24" className="h-[17px] w-[17px]" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <circle cx="12" cy="8" r="4" />
+                        <path d="M4 20c0-4 3.6-7 8-7s8 3 8 7" />
+                      </svg>
+                    )],
+                    ['playlists', 'Playlists', (
+                      <svg viewBox="0 0 24 24" className="h-[17px] w-[17px]" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="M3 6h18M3 12h18M3 18h12" />
+                      </svg>
+                    )],
+                    ['categories', 'Categories', (
+                      <svg viewBox="0 0 24 24" className="h-[17px] w-[17px]" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <rect x="3" y="3" width="7" height="7" rx="1.5" />
+                        <rect x="14" y="3" width="7" height="7" rx="1.5" />
+                        <rect x="3" y="14" width="7" height="7" rx="1.5" />
+                        <rect x="14" y="14" width="7" height="7" rx="1.5" />
+                      </svg>
+                    )],
+                    ['import', 'Import', (
+                      <svg viewBox="0 0 24 24" className="h-[17px] w-[17px]" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="M12 3v13M7 11l5 5 5-5" />
+                        <path d="M5 21h14" />
+                      </svg>
+                    )],
+                  ] as const).map(([value, label, icon]) => {
                     const active = collectionTab === value
                     return (
                       <button
@@ -94,39 +105,16 @@ export default function Library({
                         type="button"
                         className={
                           active
-                            ? '!rounded-[12px] !border !border-border/80 !bg-bg-3 !px-4 !py-2 text-[13px] font-semibold tracking-[-0.01em] !text-text shadow-[0_10px_24px_rgba(0,0,0,0.18)] transition-colors duration-200'
-                            : '!rounded-[12px] !border !border-transparent !bg-transparent !px-4 !py-2 text-[13px] font-semibold tracking-[-0.01em] !text-text-2 transition-colors duration-200 hover:!border-border/70 hover:!bg-bg-3/70 hover:!text-text'
+                            ? '!rounded-none !border-none !bg-bg-3 !px-5 !py-3 text-[14px] font-semibold tracking-[-0.01em] !text-text transition-colors duration-200 inline-flex items-center gap-2'
+                            : '!rounded-none !border-none !bg-transparent !px-5 !py-3 text-[14px] font-semibold tracking-[-0.01em] !text-text-2 transition-colors duration-200 hover:!bg-bg-3/70 hover:!text-text inline-flex items-center gap-2'
                         }
                         onClick={() => setCollectionTab(value)}
                       >
+                        <span className="opacity-70">{icon}</span>
                         {label}
                       </button>
                     )
                   })}
-                </div>
-                <div className="flex flex-wrap items-center gap-1 pt-1 sm:ml-auto sm:border-l sm:border-border/70 sm:pl-3 sm:pt-0">
-                  <button
-                    type="button"
-                    className={
-                      collectionTab === 'import'
-                        ? 'rounded-[14px] border border-border/80 bg-bg-3 px-4 py-2 text-[13px] font-semibold tracking-[-0.01em] text-text shadow-[0_10px_24px_rgba(0,0,0,0.18)] transition-colors duration-200'
-                        : 'rounded-[14px] border border-transparent bg-transparent px-4 py-2 text-[13px] font-semibold tracking-[-0.01em] text-text-2 transition-colors duration-200 hover:border-border/70 hover:bg-bg-3/70 hover:text-text'
-                    }
-                    onClick={() => setCollectionTab('import')}
-                  >
-                    Import
-                  </button>
-                  <button
-                    type="button"
-                    className={
-                      collectionTab === 'stats'
-                        ? 'rounded-[14px] border border-border/80 bg-bg-3 px-4 py-2 text-[13px] font-semibold tracking-[-0.01em] text-text shadow-[0_10px_24px_rgba(0,0,0,0.18)] transition-colors duration-200'
-                        : 'rounded-[14px] border border-transparent bg-transparent px-4 py-2 text-[13px] font-semibold tracking-[-0.01em] text-text-2 transition-colors duration-200 hover:border-border/70 hover:bg-bg-3/70 hover:text-text'
-                    }
-                    onClick={() => setCollectionTab('stats')}
-                  >
-                    Stats
-                  </button>
                 </div>
               </div>
             </div>
@@ -135,9 +123,7 @@ export default function Library({
       </SectionCard>
 
       <div className="mt-4">
-        {primary === 'music' ? (
-          <Music embedded />
-        ) : primary === 'activity' ? (
+        {primary === 'activity' ? (
           <History
             embedded
             initialLikedOnly={initialHistoryLikedOnly}
@@ -149,8 +135,6 @@ export default function Library({
           <Playlists key={`playlists-${collectionsVersion}`} embedded />
         ) : collectionTab === 'import' ? (
           <CollectionsToolsDeck onCollectionsChanged={() => setCollectionsVersion((value) => value + 1)} />
-        ) : collectionTab === 'stats' ? (
-          <CollectionStatsTab />
         ) : (
           <Categories key={`categories-${collectionsVersion}`} embedded />
         )}

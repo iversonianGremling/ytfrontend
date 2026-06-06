@@ -38,7 +38,7 @@ function ArtistCard({
   return (
     <button
       type="button"
-      className="group flex flex-col items-center gap-3 rounded-[20px] border border-border bg-bg-2/88 p-4 text-center transition-colors hover:border-accent/35"
+      className="group flex flex-col items-center gap-3 rounded-sheet border border-border bg-bg-2/88 p-4 text-center transition-colors hover:border-accent/35"
       onClick={() => onSelect ? onSelect(name) : navigate(musicArtistPath(name))}
     >
       <div className="h-20 w-20 overflow-hidden rounded-full border border-white/10 bg-bg-3">
@@ -69,7 +69,7 @@ function AlbumCard({ album }: { album: MusicTopAlbumStat }) {
   return (
     <button
       type="button"
-      className="group flex flex-col overflow-hidden rounded-[18px] border border-border bg-bg-2/88 text-left transition-colors hover:border-accent/35"
+      className="group flex flex-col overflow-hidden rounded-panel border border-border bg-bg-2/88 text-left transition-colors hover:border-accent/35"
       onClick={() => navigate(musicAlbumLookupPath(album.title, album.artist))}
     >
       <div className="relative aspect-square overflow-hidden bg-bg-3">
@@ -117,7 +117,7 @@ function PlaylistLibraryCard({
   const status = jobStatusLabel(job)
 
   return (
-    <article className="group flex flex-col overflow-hidden rounded-[18px] border border-border bg-bg-2/88 text-left transition-colors hover:border-accent/35">
+    <article className="group flex flex-col overflow-hidden rounded-panel border border-border bg-bg-2/88 text-left transition-colors hover:border-accent/35">
       <button
         type="button"
         className="flex flex-col text-left"
@@ -250,7 +250,7 @@ function RatingCell({ videoId, initialRating, onRated }: { videoId: string; init
         {rating != null ? <span className="text-text">{rating}</span> : <span className="text-text-2/40">—</span>}
       </button>
       {open && (
-        <div className="absolute bottom-full right-0 z-50 mb-1.5 rounded-[12px] border border-border/80 bg-bg-2 px-3 py-2.5 shadow-[0_8px_24px_rgba(0,0,0,0.32)]">
+        <div className="absolute bottom-full right-0 z-50 mb-1.5 rounded-card border border-border/80 bg-bg-2 px-3 py-2.5 shadow-[0_8px_24px_rgba(0,0,0,0.32)]">
           <StarRatingInline rating={rating} busy={busy} onChange={(v) => void handleChange(v)} />
         </div>
       )}
@@ -316,7 +316,7 @@ function SongRow({ item, onDelete, onRated }: { item: MusicLibraryItem; onDelete
       onClick={handlePlay}
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handlePlay() } }}
     >
-      <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-[6px] border border-border/60 bg-bg-3">
+      <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-control border border-border/60 bg-bg-3">
         {item.thumbnail ? (
           <img src={item.thumbnail} alt="" className="h-full w-full object-cover" loading="lazy" />
         ) : (
@@ -625,8 +625,8 @@ export default function MusicLibrary() {
         || 'Playlist')
 
   const tabClass = (active: boolean) => active
-    ? 'rounded-[12px] border border-border/80 bg-bg-3 px-4 py-2 text-[13px] font-semibold text-text shadow-[0_10px_24px_rgba(0,0,0,0.18)]'
-    : 'rounded-[12px] border border-transparent bg-transparent px-4 py-2 text-[13px] font-semibold text-text-2 hover:border-border/70 hover:bg-bg-3/70 hover:text-text'
+    ? 'rounded-card border border-border/80 bg-bg-3 px-4 py-2 text-[13px] font-semibold text-text shadow-[0_10px_24px_rgba(0,0,0,0.18)]'
+    : 'rounded-card border border-transparent bg-transparent px-4 py-2 text-[13px] font-semibold text-text-2 hover:border-border/70 hover:bg-bg-3/70 hover:text-text'
 
   return (
     <div className="page-container">
@@ -640,7 +640,7 @@ export default function MusicLibrary() {
       {error ? <div className="error-box mb-4">{error}</div> : null}
 
       {/* Tab bar */}
-      <div className="mb-6 flex items-center gap-1 rounded-[18px] border border-border/80 bg-bg-2/80 p-1 w-fit">
+      <div className="mb-6 flex items-center gap-1 rounded-panel border border-border/80 bg-bg-2/80 p-1 w-fit">
         {(['artists', 'albums', 'songs', 'playlists'] as Tab[]).map((t) => (
           <button key={t} type="button" className={tabClass(tab === t)} onClick={() => setTab(t)}>
             {t === 'playlists' ? 'Playlists' : t[0].toUpperCase() + t.slice(1)}
@@ -657,7 +657,7 @@ export default function MusicLibrary() {
               value={artistSearchInput}
               onChange={(e) => setArtistSearchInput(e.target.value)}
               placeholder="Search artists…"
-              className="min-w-0 flex-1 rounded-[10px] border border-border bg-bg-2 px-3 py-1.5 text-[13px] text-text placeholder:text-text-2/70"
+              className="min-w-0 flex-1 rounded-card border border-border bg-bg-2 px-3 py-1.5 text-[13px] text-text placeholder:text-text-2/70"
               aria-label="Search artists in library"
             />
             <select
@@ -710,7 +710,7 @@ export default function MusicLibrary() {
               value={albumSearchInput}
               onChange={(e) => setAlbumSearchInput(e.target.value)}
               placeholder="Search albums…"
-              className="min-w-0 flex-1 rounded-[10px] border border-border bg-bg-2 px-3 py-1.5 text-[13px] text-text placeholder:text-text-2/70"
+              className="min-w-0 flex-1 rounded-card border border-border bg-bg-2 px-3 py-1.5 text-[13px] text-text placeholder:text-text-2/70"
               aria-label="Search albums in library"
             />
             <select
@@ -793,7 +793,7 @@ export default function MusicLibrary() {
           {/* Songs list */}
           <div className="min-h-0 min-w-0 flex-1">
             {artistFilter != null ? (
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-[14px] border border-accent/25 bg-accent/8 px-3 py-2 text-[12px] text-text">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-panel border border-accent/25 bg-accent/8 px-3 py-2 text-[12px] text-text">
                 <span>Songs by <span className="font-semibold">{artistFilter}</span></span>
                 <button type="button" className="rounded-full border border-border bg-bg-2 px-2.5 py-0.5 text-[11px] font-medium text-text-2 hover:text-text" onClick={clearArtistFilter}>
                   Clear filter
@@ -801,7 +801,7 @@ export default function MusicLibrary() {
               </div>
             ) : null}
             {playlistFilterId != null ? (
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-[14px] border border-accent/25 bg-accent/8 px-3 py-2 text-[12px] text-text">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-panel border border-accent/25 bg-accent/8 px-3 py-2 text-[12px] text-text">
                 <span>
                   Library tracks from playlist: <span className="font-semibold text-text">{playlistFilterDisplayTitle}</span>
                 </span>
@@ -817,7 +817,7 @@ export default function MusicLibrary() {
                     value={songSearchInput}
                     onChange={(e) => setSongSearchInput(e.target.value)}
                     placeholder="Search title, artist, album…"
-                    className="min-w-0 flex-1 rounded-[10px] border border-border bg-bg-2 px-3 py-1.5 text-[13px] text-text placeholder:text-text-2/70"
+                    className="min-w-0 flex-1 rounded-card border border-border bg-bg-2 px-3 py-1.5 text-[13px] text-text placeholder:text-text-2/70"
                     aria-label="Search songs in library"
                   />
                 )}
@@ -844,7 +844,7 @@ export default function MusicLibrary() {
                 {debouncedSongSearch.trim() ? ' for this search' : ''}.
               </div>
             ) : (
-              <div className="max-h-[min(72vh,720px)] overflow-y-auto overscroll-y-contain rounded-[16px] border border-border bg-bg-2/82">
+              <div className="max-h-[min(72vh,720px)] overflow-y-auto overscroll-y-contain rounded-panel border border-border bg-bg-2/82">
                 {songs.map((item) => (
                   <SongRow
                     key={item.id}

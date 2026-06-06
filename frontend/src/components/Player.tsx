@@ -12,18 +12,19 @@ import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../lib/api'
 import { markFeedBatchesDirty, warmPreferredFeedBatches } from '../lib/feedBatchCache'
-import { musicArtistPath, musicAlbumLookupPath } from '../lib/musicNavigation'
+import { musicArtistPath } from '../lib/musicNavigation'
 import MusicTagAssignModal from './MusicTagAssignModal'
 import SeekBarWithPreview from './SeekBarWithPreview'
 import { fetchStoryboard } from '../lib/storyboard'
-import RatingControl from './RatingControl'
 import VideoOrganizerButton from './VideoOrganizerButton'
 import { BANDCAMP_DIRECT_VIDEO_ID, usePlayerStore } from '../stores/player'
 import { useCategoryPanel } from '../stores/categoryPanel'
 import { useQueueStore } from '../stores/queue'
 import { useSearchModeStore } from '../stores/searchMode'
 import { useMusicPanel } from '../stores/musicPanel'
-import type { MusicFallbackResponse, MusicLyricsResponse, MusicRecommendation, QueueItem, QueueSource, VideoInfo, Subtitle, VideoRating } from '../types'
+import { resolvePlayerMode } from '../lib/playerMode'
+import type { MusicFallbackResponse, MusicLyricsResponse, MusicRecommendation, QueueItem, QueueSource, VideoInfo, Subtitle } from '../types'
+import { Maximize2, Minimize2, Shuffle, Repeat, Repeat1 } from 'lucide-react'
 
 function fmt(s: number): string {
   if (!s || !isFinite(s)) return '0:00'
@@ -75,6 +76,7 @@ function posKey(id: string) { return `ytfront_pos_${id}` }
 const volumeKey = 'ytfront_player_volume'
 const mutedKey = 'ytfront_player_muted'
 const MOBILE_BREAKPOINT = '(max-width: 639px)'
+const IS_MOBILE_UA = typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
 const DESKTOP_CONTROL_HIDE_MS = 3000
 const MOBILE_CONTROL_HIDE_MS = 2000
 const MOUSE_LEAVE_HIDE_MS = 1000
@@ -92,10 +94,24 @@ function readStoredMuted() {
   return window.localStorage.getItem(mutedKey) === 'true'
 }
 
+/** Module-level ref so callers outside Player can unlock autoplay during a user gesture. */
+let _unlockAutoplayFn: (() => void) | null = null
+export function unlockAutoplay() { _unlockAutoplayFn?.() }
+
+
+
 function persistVolumeState(volume: number, muted: boolean) {
   if (typeof window === 'undefined') return
   window.localStorage.setItem(volumeKey, String(volume))
   window.localStorage.setItem(mutedKey, String(muted))
+}
+
+function getBufferPct(el: HTMLVideoElement): number {
+  const dur = el.duration
+  if (!dur || !isFinite(dur) || dur <= 0) return 0
+  let total = 0
+  for (let i = 0; i < el.buffered.length; i++) total += el.buffered.end(i) - el.buffered.start(i)
+  return Math.min(1, total / dur)
 }
 
 function mediaTypeFor(info: VideoInfo | null): 'video' | 'music' {
@@ -197,7 +213,7 @@ function CornerActionButton({
           ? 'border-white/15 hover:border-red-400/40 hover:bg-black/70 hover:text-white'
           : active
             ? 'border-accent/45 bg-black/70 text-white ring-1 ring-white/16'
-            : 'border-white/20 hover:border-accent/45 hover:bg-black/70 hover:text-white'
+            : 'border-white/20 hover:border-white/30 hover:bg-black/70 hover:text-white'
       }`}
       onClick={onClick}
       title={title}
@@ -208,11 +224,6 @@ function CornerActionButton({
   )
 }
 
-/** Same shell as `CornerActionButton` — library controls beside the gear on compact layout. */
-const PLAYER_COMPACT_TOPBAR_BTN =
-  'group flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/20 bg-black/55 px-0 py-0 text-white/85 shadow-[0_8px_24px_rgba(0,0,0,0.3)] backdrop-blur-sm transition-[transform,border-color,background-color,color] duration-200 hover:-translate-y-0.5 hover:scale-[1.03] hover:border-accent/45 hover:bg-black/70 hover:text-white sm:h-9 sm:w-9'
-const PLAYER_COMPACT_TOPBAR_BTN_LATER_OK =
-  'group flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-emerald-400/45 bg-black/70 px-0 py-0 text-emerald-200 shadow-[0_8px_24px_rgba(0,0,0,0.3)] ring-1 ring-white/16 backdrop-blur-sm transition-[transform,border-color,background-color,color] duration-200 sm:h-9 sm:w-9'
 
 function MiniTransportIcon({ direction }: { direction: 'prev' | 'next' }) {
   return (
@@ -228,6 +239,29 @@ function MiniTransportIcon({ direction }: { direction: 'prev' | 'next' }) {
           <path d="m5.75 5.25 6.5 4.75-6.5 4.75V5.25Z" fill="currentColor" />
         </>
       )}
+    </svg>
+  )
+}
+
+function PlayPauseIcon({
+  paused,
+  className = 'h-5 w-5',
+  playClassName = 'ml-0.5 h-5 w-5',
+}: {
+  paused: boolean
+  className?: string
+  playClassName?: string
+}) {
+  if (paused) {
+    return (
+      <svg viewBox="0 0 24 24" fill="currentColor" className={playClassName} aria-hidden>
+        <path d="M8 5v14l11-7z" />
+      </svg>
+    )
+  }
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden>
+      <path d="M6 5h4v14H6V5zm8 0h4v14h-4V5z" />
     </svg>
   )
 }
@@ -252,7 +286,7 @@ function MiniTransportButton({
       className={`pointer-events-auto flex h-11 w-11 items-center justify-center rounded-full border bg-black/58 text-white shadow-[0_14px_34px_rgba(0,0,0,0.32)] backdrop-blur-md transition-[transform,border-color,background-color,color,opacity] duration-200 ${
         disabled
           ? 'border-white/10 text-white/30 opacity-50'
-          : 'border-white/22 hover:-translate-y-0.5 hover:border-accent/45 hover:bg-black/74 hover:text-white'
+          : 'border-white/22 hover:-translate-y-0.5 hover:border-white/30 hover:bg-black/74 hover:text-white'
       }`}
       onClick={onClick}
       title={title}
@@ -261,14 +295,6 @@ function MiniTransportButton({
     >
       <MiniTransportIcon direction={direction} />
     </button>
-  )
-}
-
-function ChevronDownIcon() {
-  return (
-    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true" className="h-3.5 w-3.5">
-      <path d="m5.5 7.5 4.5 4.5 4.5-4.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
   )
 }
 
@@ -306,28 +332,6 @@ function DotsVerticalIcon({ className = 'h-5 w-5' }: { className?: string }) {
   )
 }
 
-function MusicNoteIcon({ className = 'h-4 w-4' }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className={className}>
-      <path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V5h-6z" />
-    </svg>
-  )
-}
-
-function FilmStripIcon({ className = 'h-4 w-4' }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" className={className}>
-      <rect x="4" y="5" width="16" height="14" rx="2" stroke="currentColor" strokeWidth="1.7" />
-      <path
-        d="M7 5v14M17 5v14M7 9H4M7 12H4M7 15H4M20 9h-3M20 12h-3M20 15h-3"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-      />
-    </svg>
-  )
-}
-
 function QueueListIcon({ className = 'h-4 w-4' }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" className={className}>
@@ -337,26 +341,7 @@ function QueueListIcon({ className = 'h-4 w-4' }: { className?: string }) {
 }
 
 function MusicDockShuffleIcon({ className = 'h-[26px] w-[26px]' }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" className={className}>
-      <path
-        d="M2 18h1.4a2 2 0 0 0 1.8-1.2l3.6-8.4a2 2 0 0 1 1.8-1.2h2.4"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path d="m16 6 4 4-4 4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-      <path
-        d="M2 6h1.4a2 2 0 0 1 1.8 1.2l3.6 8.4a2 2 0 0 0 1.8 1.2h2.4"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path d="m8 6-4 4 4 4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  )
+  return <Shuffle aria-hidden="true" className={className} />
 }
 
 function MusicDockSkipBackIcon({ className = 'h-[26px] w-[26px]' }: { className?: string }) {
@@ -388,21 +373,8 @@ function MusicDockRepeatIcon({
   mode: 'off' | 'all' | 'one'
   className?: string
 }) {
-  return (
-    <span className="relative inline-flex items-center justify-center" aria-hidden>
-      <svg viewBox="0 0 24 24" fill="none" className={className}>
-        <path d="M17 2v5h5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-        <path d="M3 11V9a4 4 0 0 1 4-4h14" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-        <path d="M7 22v-5H2" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-        <path d="M21 13v2a4 4 0 0 1-4 4H3" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-      {mode === 'one' ? (
-        <span className="absolute -bottom-0.5 -right-0.5 min-w-[11px] rounded bg-white/90 px-[2px] text-center text-[9px] font-bold leading-none text-black">
-          1
-        </span>
-      ) : null}
-    </span>
-  )
+  if (mode === 'one') return <Repeat1 aria-hidden="true" className={className} />
+  return <Repeat aria-hidden="true" className={className} />
 }
 
 function MusicDockLyricsIcon({ className = 'h-[26px] w-[26px]' }: { className?: string }) {
@@ -414,7 +386,7 @@ function MusicDockLyricsIcon({ className = 'h-[26px] w-[26px]' }: { className?: 
   )
 }
 
-/** Music dock “add” glyph (older trees used `HeartOutlineIcon` + listen-later on this spot). */
+/** Music dock "add" glyph (older trees used `HeartOutlineIcon` + listen-later on this spot). */
 function PlusCircleIcon({ className = 'h-4 w-4' }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" className={className}>
@@ -444,7 +416,8 @@ function TagIcon({ className = 'h-4 w-4' }: { className?: string }) {
   )
 }
 
-/** Bandcamp / Patreon “creator links” entry in top video chrome. */
+/** Bandcamp / Patreon "creator links" entry in top video chrome. */
+
 function CreatorLinksIcon({ className = 'h-[18px] w-[18px]' }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" className={className}>
@@ -476,6 +449,31 @@ function passesMobileSubtitleFilter(label: string): boolean {
   return false
 }
 
+/**
+ * For the desktop CC menu: show all manual subtitles + only auto-generated tracks
+ * whose language matches the browser's preferred languages or English.
+ * Always include `activeSub` so the active track never disappears from the list.
+ */
+function filterSubtitlesForDesktop(subs: Subtitle[], activeSub: string | null): Subtitle[] {
+  const isAuto = (label: string) => /\(auto\)/i.test(label)
+  const manual = subs.filter(s => !isAuto(s.label))
+  const auto = subs.filter(s => isAuto(s.label))
+  if (!auto.length) return manual
+
+  const browserLangs = new Set(
+    (navigator.languages ?? [navigator.language]).map(l => l.toLowerCase().split('-')[0])
+  )
+  browserLangs.add('en')
+
+  const filteredAuto = auto.filter(s => {
+    if (activeSub && s.label === activeSub) return true
+    const lang = ((s.language ?? s.label).replace(/\s*\(auto\)/i, '').trim()).toLowerCase().split('-')[0]
+    return browserLangs.has(lang)
+  })
+
+  return [...manual, ...filteredAuto]
+}
+
 /** Headphones glyph (Listen Later) — matches Watch page control strip. */
 function ListenLaterHeadphonesIcon({ className = 'h-[18px] w-[18px]' }: { className?: string }) {
   return (
@@ -497,7 +495,7 @@ function ListenLaterHeadphonesIcon({ className = 'h-[18px] w-[18px]' }: { classN
 }
 
 const PLAYER_SHELF_ROUND_BTN =
-  'inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/18 bg-black/25 text-white/80 transition-colors hover:border-accent/35 hover:text-white'
+  'inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/18 bg-black/25 text-white/80 transition-colors hover:border-white/28 hover:text-white'
 const PLAYER_SHELF_ROUND_BTN_SUCCESS =
   'inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-emerald-500/35 bg-emerald-500/14 text-emerald-200 transition-colors'
 
@@ -505,14 +503,6 @@ function YoutubeExternalIcon({ className = 'h-5 w-5' }: { className?: string }) 
   return (
     <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className={className}>
       <path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z" />
-    </svg>
-  )
-}
-
-function BandcampIcon({ className = 'h-5 w-5' }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className={className}>
-      <path d="M0 18.75l7.437-13.5H24l-7.5 13.5H0z" />
     </svg>
   )
 }
@@ -648,37 +638,9 @@ function SpeakerIcon({ muted, volume, className }: { muted: boolean; volume: num
   )
 }
 
-function CinemaIcon({ active = false }: { active?: boolean }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" className="h-[18px] w-[18px]">
-      <rect x="3.25" y="5.25" width="17.5" height="13.5" rx="2.5" stroke="currentColor" strokeWidth="1.6" />
-      <path d="M8 9h8M7 14.25h10" stroke="currentColor" strokeWidth={active ? '2' : '1.6'} strokeLinecap="round" />
-    </svg>
-  )
-}
-
 function FullscreenIcon({ active = false }: { active?: boolean }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" className="h-[18px] w-[18px]">
-      {active ? (
-        <path
-          d="M9 9 4.5 4.5M9 9V4.5M9 9H4.5m10.5 0 4.5-4.5M15 9h4.5M15 9V4.5m0 6 4.5 4.5M15 15v4.5M15 15h4.5m-10.5 0-4.5 4.5M9 15H4.5M9 15v4.5"
-          stroke="currentColor"
-          strokeWidth="1.7"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      ) : (
-        <path
-          d="M3.75 9V3.75m0 0H9m-5.25 0L9 9m11.25 0V3.75m0 0H15m5.25 0L15 9m-11.25 6v5.25m0 0H9m-5.25 0L9 15m11.25 0v5.25m0 0H15m5.25 0L15 15"
-          stroke="currentColor"
-          strokeWidth="1.7"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      )}
-    </svg>
-  )
+  const Icon = active ? Minimize2 : Maximize2
+  return <Icon aria-hidden="true" className="h-[18px] w-[18px]" />
 }
 
 function SettingsIcon() {
@@ -765,36 +727,43 @@ function DownloadStatusBadge({
   mode: 'video' | 'audio'
   compact?: boolean
 }) {
-  const toneClass = status === 'done'
-    ? 'border-emerald-400/25 bg-emerald-500/10'
-    : status === 'failed'
-      ? 'border-red-400/20 bg-red-500/10'
-      : 'border-white/15 bg-black/40'
-  const labelClass = status === 'done'
-    ? 'text-emerald-300'
-    : status === 'failed'
-      ? 'text-red-300'
-      : 'text-accent'
-  const title = status === 'done'
-    ? (mode === 'audio' ? 'Audio ready' : 'Local ready')
-    : status === 'failed'
-      ? 'Download failed'
-      : mode === 'audio'
-        ? 'Saving audio'
-        : 'Saving local'
-  const detail = status === 'done'
-    ? 'Available offline'
-    : status === 'failed'
-      ? 'Try another source'
-      : `${Math.max(0, Math.min(100, Math.round(progress)))}% complete`
+  const [tipVisible, setTipVisible] = useState(false)
+
+  if (status === 'done') {
+    const tipText = mode === 'audio'
+      ? 'The audio has been completely downloaded and is playing from your local cache.'
+      : 'The video has been completely downloaded and is playing from your local file.'
+    return (
+      <div className="relative flex items-center">
+        <button
+          type="button"
+          title={tipText}
+          aria-label={tipText}
+          className="flex items-center justify-center border-0 bg-transparent p-1 hover:scale-110 transition-transform"
+          onClick={() => setTipVisible((v) => !v)}
+          onMouseEnter={() => setTipVisible(true)}
+          onMouseLeave={() => setTipVisible(false)}
+        >
+          <span className="block h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.7)]" />
+        </button>
+        {tipVisible && (
+          <div className="pointer-events-none absolute bottom-full right-0 mb-2 w-max max-w-[200px] rounded-md border border-white/10 bg-black/90 px-2.5 py-1.5 text-[11px] leading-snug text-white/80 shadow-lg backdrop-blur-sm z-50">
+            {tipText}
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  const textClass = status === 'failed' ? 'text-red-300/80' : 'text-accent/80'
+  const label = status === 'failed'
+    ? 'Download failed'
+    : `${Math.max(0, Math.min(100, Math.round(progress)))}%`
 
   return (
-    <div className={`flex items-center gap-2 rounded-full border ${compact ? 'px-2 py-1.5' : 'max-w-[164px] px-2.5 py-1.5'} ${toneClass}`}>
+    <div className="flex items-center gap-1.5">
       <DownloadProgressRing status={status} progress={progress} compact={compact} />
-      <div className="min-w-0">
-        <p className={`truncate text-[9px] font-mono uppercase tracking-[0.14em] ${labelClass}`}>{title}</p>
-        <p className="truncate text-[10px] text-white/62">{detail}</p>
-      </div>
+      <span className={`text-[10px] font-medium tracking-wide ${textClass}`}>{label}</span>
     </div>
   )
 }
@@ -829,7 +798,7 @@ function PlayerControlButton({
     tone === 'success'
       ? 'border-emerald-400/30 bg-emerald-500/12 text-emerald-200 hover:border-emerald-300/50 hover:bg-emerald-500/18'
       : tone === 'accent'
-        ? 'border-accent/35 bg-accent/12 text-accent hover:border-accent/55 hover:bg-accent/18'
+        ? 'border-accent/35 bg-accent/12 text-accent hover:border-white/32 hover:bg-accent/18'
         : tone === 'warning'
           ? 'border-yellow-400/28 bg-yellow-500/12 text-yellow-200 hover:border-yellow-300/45 hover:bg-yellow-500/18'
           : 'border-white/16 bg-black/45 text-white/82 hover:border-white/28 hover:bg-black/65 hover:text-white'
@@ -896,7 +865,7 @@ function PlayerMenu({
   placement?: 'above' | 'below'
 }) {
   const shell =
-    'z-[24] min-w-[10rem] rounded-[16px] border border-white/12 bg-[rgba(4,8,16,0.96)] p-1.5 shadow-[0_20px_54px_rgba(0,0,0,0.5)] backdrop-blur-xl sm:min-w-[11rem] sm:rounded-[18px] sm:p-2'
+    'z-[24] min-w-[10rem] rounded-panel border border-white/12 bg-[rgba(4,8,16,0.96)] p-1.5 shadow-[0_20px_54px_rgba(0,0,0,0.5)] backdrop-blur-xl sm:min-w-[11rem] sm:rounded-panel sm:p-2'
   if (placement === 'below') {
     /** `absolute` so wide panels (e.g. creator links) do not widen the top-chrome flex row or push sibling buttons. */
     return (
@@ -943,7 +912,7 @@ function PlayerMenuItem({
       : tone === 'accent'
         ? active
           ? 'border-accent/38 bg-accent/14 text-white'
-          : 'border-transparent bg-transparent text-white/80 hover:border-accent/22 hover:bg-accent/10 hover:text-white'
+          : 'border-transparent bg-transparent text-white/80 hover:border-white/20 hover:bg-accent/10 hover:text-white'
         : tone === 'warning'
           ? active
             ? 'border-yellow-400/30 bg-yellow-500/14 text-yellow-100'
@@ -955,7 +924,7 @@ function PlayerMenuItem({
   return (
     <button
       type="button"
-      className={`w-full items-start justify-between rounded-[12px] border px-3 py-2 text-left text-[12px] transition-colors duration-150 ${toneClass} ${className}`}
+      className={`w-full items-start justify-between rounded-card border px-3 py-2 text-left text-[12px] transition-colors duration-150 ${toneClass} ${className}`}
       onClick={onClick}
       disabled={disabled}
     >
@@ -964,7 +933,7 @@ function PlayerMenuItem({
   )
 }
 
-type PlayMode = 'bandcamp' | 'proxy' | 'mux' | 'local'
+type PlayMode = 'bandcamp' | 'proxy' | 'mux' | 'local' | 'lq' | 'mpv'
 type OpenMenu = 'source' | 'sound' | 'quality' | 'captions' | 'more' | 'musicDock' | 'watchLinks' | 'videoType' | null
 
 interface PlayerProps {
@@ -982,6 +951,8 @@ interface PlayerProps {
   cinemaView?: boolean
   showCinemaToggle?: boolean
   onToggleCinema?: () => void
+  /** 'music': always show music chrome. 'video': never auto-switch to music chrome. */
+  forceMode?: 'music' | 'video'
 }
 
 export default function Player({
@@ -993,14 +964,16 @@ export default function Player({
   onMaximize,
   onOpenQueue,
   onClose,
-  cinemaView = false,
-  showCinemaToggle = false,
-  onToggleCinema,
+  forceMode,
 }: PlayerProps) {
   const navigate = useNavigate()
   /** Two stacked `<video>` elements: crossfade handoff for gapless-ish playlist advances. */
   const slot0Ref = useRef<HTMLVideoElement | null>(null)
   const slot1Ref = useRef<HTMLVideoElement | null>(null)
+  /** Low-quality concurrent stream: storyboard seek previews + buffering fallback. */
+  const lowQRef = useRef<HTMLVideoElement | null>(null)
+  const lowQSrcRef = useRef<string>('')
+  const showLowQFallbackRef = useRef(false)
   const activeSlotRef = useRef(0)
   const [activeSlot, setActiveSlot] = useState(0)
   /** When set, the next `load()` for this `videoId` skips tearing down the element (already playing from preload). */
@@ -1019,6 +992,15 @@ export default function Player({
     activeSlotRef.current = activeSlot
   }, [activeSlot])
 
+
+  useEffect(() => {
+    _unlockAutoplayFn = () => {
+      const el = activeSlotRef.current === 0 ? slot0Ref.current : slot1Ref.current
+      if (el) el.play().catch(() => {})
+    }
+    return () => { _unlockAutoplayFn = null }
+  }, [])
+
   const containerRef = useRef<HTMLDivElement>(null)
   const viewportRef = useRef<HTMLDivElement>(null)
   const controlsRef = useRef<HTMLDivElement>(null)
@@ -1035,11 +1017,14 @@ export default function Player({
   const syncPlayback = usePlayerStore((s) => s.syncPlayback)
   const preferMusicChrome = usePlayerStore((s) => s.preferMusicChrome)
   const setPreferMusicChrome = usePlayerStore((s) => s.setPreferMusicChrome)
+  const cssFullscreen = usePlayerStore((s) => s.cssFullscreen)
+  const setCssFullscreen = usePlayerStore((s) => s.setCssFullscreen)
   const setPreferFullWatchOverride = usePlayerStore((s) => s.setPreferFullWatchOverride)
   const musicNowPlayingOpen = usePlayerStore((s) => s.musicNowPlayingOpen)
   const setMusicNowPlayingOpen = usePlayerStore((s) => s.setMusicNowPlayingOpen)
   const setWatchPageActionsHost = usePlayerStore((s) => s.setWatchPageActionsHost)
   const watchExternalLinks = usePlayerStore((s) => s.watchExternalLinks)
+  const watchTimestamps = usePlayerStore((s) => s.watchTimestamps)
   const playerStoreArtist = usePlayerStore((s) => s.artist)
   const playerStoreAlbum = usePlayerStore((s) => s.album)
   const playerStoreTitle = usePlayerStore((s) => s.title)
@@ -1063,11 +1048,13 @@ export default function Player({
 
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [streamError, setStreamError] = useState<{ bot_detected?: boolean; invidious?: string | null; camoufox?: string | null; ytdlp?: string | null; served_by?: string } | null>(null)
   const [allQualities, setAllQualities] = useState<number[]>([])
   const [selectedQuality, setSelectedQuality] = useState(720)
   const [displayTime, setDisplayTime] = useState(0)
   const [duration, setDuration] = useState(0)
   const [paused, setPaused] = useState(true)
+  const [forceVideoChrome, setForceVideoChrome] = useState(false)
   const pausedRef = useRef(paused)
   const [volume, setVolume] = useState(readStoredVolume)
   const [muted, setMuted] = useState(readStoredMuted)
@@ -1083,26 +1070,35 @@ export default function Player({
     return !window.matchMedia(MOBILE_BREAKPOINT).matches
   })
   const [isFullscreen, setIsFullscreen] = useState(false)
+  const effectiveFullscreen = isFullscreen || cssFullscreen
+  const [showLowQFallback, setShowLowQFallback] = useState(false)
+  const [mainBufferPct, setMainBufferPct] = useState(0)
+  const [lowQBufferPct, setLowQBufferPct] = useState(0)
   const [isScrubbing, setIsScrubbing] = useState(false)
   /** Scrub preview tooltip is portaled to `body`; pointer can leave `viewportRef` while still viewing it. */
   const [scrubPreviewPortalHover, setScrubPreviewPortalHover] = useState(false)
   const scrubPreviewPortalHoverRef = useRef(false)
   const [playPulse, setPlayPulse] = useState(false)
-  const [playPulseIcon, setPlayPulseIcon] = useState<'▶' | '⏸'>('▶')
+  const [playPulseIcon, setPlayPulseIcon] = useState<'play' | 'pause'>('play')
   const [seekRipple, setSeekRipple] = useState<{ side: 'left' | 'right'; seconds: number } | null>(null)
-  const [playMode, setPlayMode] = useState<PlayMode>('proxy')
+  const [playMode, setPlayMode] = useState<PlayMode>('mux')
   const [ytdlpReady, setYtdlpReady] = useState(false)
   const [upgrading, setUpgrading] = useState(false)
   const [_proxyAttempt, setProxyAttempt] = useState(0)
-  const [muxElapsed, setMuxElapsed] = useState(0)
+  const [, setMuxElapsed] = useState(0)
   const [dlProgress, setDlProgress] = useState<number | null>(null)
-  const [dlEta, setDlEta] = useState<number | null>(null)
-  const [dlPhase, setDlPhase] = useState<string | null>(null)
+  const [, setDlEta] = useState<number | null>(null)
+  const [, setDlPhase] = useState<string | null>(null)
   const [dlStatus, setDlStatus] = useState<'none' | 'downloading' | 'done' | 'failed'>('none')
+  const [lqStatus, setLqStatus] = useState<'none' | 'downloading' | 'done' | 'failed'>('none')
+  const lqStatusRef = useRef<'none' | 'downloading' | 'done' | 'failed'>('none')
+  const lqFailedRef = useRef(false)
   const [dlMode, setDlMode] = useState<'video' | 'audio'>('video')
   const [loadingStep, setLoadingStep] = useState('Loading video')
+  const [loadingLog, setLoadingLog] = useState<string[]>([])
   const [loadingTitle, setLoadingTitle] = useState('')
   const [loadingThumbnail, setLoadingThumbnail] = useState('')
+  const loadingStepOverriddenRef = useRef(false)
   const [videoInfoState, setVideoInfoState] = useState<VideoInfo | null>(null)
   const [overrideBusy, setOverrideBusy] = useState(false)
   const [downloadRefreshKey, setDownloadRefreshKey] = useState(0)
@@ -1115,15 +1111,17 @@ export default function Player({
   const [fallbackSuggestion, setFallbackSuggestion] = useState<MusicFallbackResponse | null>(null)
   const [tagAssignOpen, setTagAssignOpen] = useState(false)
   const [lyricsShowTranslation, setLyricsShowTranslation] = useState(false)
-  const [sheetRating, setSheetRating] = useState<number | null>(null)
-  const [sheetRatingLoading, setSheetRatingLoading] = useState(false)
+  const [, setSheetRating] = useState<number | null>(null)
   const [listenLaterFlash, setListenLaterFlash] = useState(false)
 
   // Subtitles / CC
   const [subtitles, setSubtitles] = useState<Subtitle[]>([])
   const [activeSubLabel, setActiveSubLabel] = useState<string | null>(null)
-  const [preferredSubLabel, setPreferredSubLabel] = useState<string | null>(null)
+  const [, setPreferredSubLabel] = useState<string | null>(null)
   const trackElRef = useRef<HTMLTrackElement | null>(null)
+  const [activeCueHtml, setActiveCueHtml] = useState<string | null>(null)
+  const textTrackRef = useRef<TextTrack | null>(null)
+  const activeCueKeyRef = useRef<string | null>(null)
   const lyricLineRefs = useRef<Record<number, HTMLDivElement | null>>({})
   const lyricsStateRef = useRef<MusicLyricsResponse | null>(null)
   const lyricsVirtualMarkerIdxRef = useRef<number | null>(null)
@@ -1133,13 +1131,20 @@ export default function Player({
   const gotDataRef = useRef(false)
   const sourceChangingRef = useRef(false)
   const retryCountRef = useRef(0)
-  const playModeRef = useRef<PlayMode>('proxy')
+  const stallTimerRef = useRef<number | null>(null)
+  const stallAnchorTimeRef = useRef(0)
+  const stallRecoverCountRef = useRef(0)
+  const playModeRef = useRef<PlayMode>('mux')
   const ytdlpReadyRef = useRef(false)
   const dlStatusRef = useRef<'none' | 'downloading' | 'done' | 'failed'>('none')
   const currentIdRef = useRef(videoId)
   const qualityRef = useRef(720)
   const muxFailedRef = useRef(false)
+  const mpvFailedRef = useRef(false)
+  const proxyUpgradeQualityRef = useRef(0)  // target quality for post-proxy mux upgrade
   const MAX_RETRIES = 5
+  const STALL_TIMEOUT_MS = 12000
+  const MAX_STALL_RECOVERIES = 3
 
   const muxStartRef = useRef(0)
   /** Invidious/API length (seconds). Kept separate so mux can clamp to the real demuxed span. */
@@ -1159,34 +1164,35 @@ export default function Player({
   const markerScopeRef = useRef<'queue' | 'video' | null>(null)
   const activeMarkerIndexRef = useRef(-1)
   const playerMarkersRef = useRef<PlayerMarker[]>([])
-  const prevDisplayTimeForVirtualRef = useRef(0)
 
   const progressPct = duration > 0 ? (displayTime / duration) * 100 : 0
   const downloadPct = dlStatus === 'done' ? 100 : Math.max(0, dlProgress ?? 0)
   const searchMode = useSearchModeStore((s) => s.mode)
   const navSearchMusic = searchMode === 'music'
-  const playbackKindMeta = mediaTypeFor(videoInfoState)
-  const musicVideo = isMusicVideo(videoInfoState)
+  const renderVideoInfo = currentIdRef.current === videoId ? videoInfoState : null
+  const musicVideo = isMusicVideo(renderVideoInfo)
   /** Only treat as music *listening* shell when the API says so — not `artist`/`track` heuristics (too many false positives). */
-  const shellFromMetadata = Boolean(videoInfoState?.playback_kind === 'music' && !musicVideo)
-  /** User explicitly chose “music layout” (pill / menu). Must not depend on navbar search mode — video-mode users need the same toggle on `/watch`. */
-  const forcedMusicChrome = Boolean(
-    preferMusicChrome && videoInfoState && !musicVideo,
-  )
-  const showMusicShell = shellFromMetadata || forcedMusicChrome
+  const { forcedMusicChrome, showMusicShell } = resolvePlayerMode({
+    forceMode,
+    playbackKind: renderVideoInfo?.playback_kind,
+    isMusicVideo: musicVideo,
+    preferMusicChrome,
+    forceVideoChrome,
+    hasVideoInfo: Boolean(renderVideoInfo),
+  })
   /** Do not render video layout in music listening mode (still plays audio). Music videos keep video visible.
    *  Also hide in the fixed bottom bar so the video never bleeds into the 100px dock area.
-   *  Navbar “Music” mode alone must not hide video chrome — only `showMusicShell` (metadata music or forced chrome). */
+   *  Navbar "Music" mode alone must not hide video chrome — only `showMusicShell` (metadata music or forced chrome). */
   const hideVideoForMusic = Boolean(
     (mini && bottomBar && !musicVideo) ||
     (!musicVideo && showMusicShell)
   )
   /** Full-size music stage (cover art): YouTube-style tap/double-tap gestures on touch too. */
   const musicNowPlayingGestures = Boolean(
-    hideVideoForMusic && !mini && !isFullscreen && showMusicShell,
+    hideVideoForMusic && !mini && !effectiveFullscreen && showMusicShell,
   )
-  /** Compact dock chrome: music track, or navbar “Music” mode (any route). */
-  const miniMusicBar = Boolean(mini && !musicVideo && (showMusicShell || navSearchMusic))
+  /** Compact dock chrome: music track, or navbar "Music" mode (any route). */
+  const miniMusicBar = Boolean(mini && !musicVideo && (showMusicShell || (forceMode !== 'video' && navSearchMusic)))
   /** In-frame transport + seek (5-column overlay, bottom scrubber) — not the bottom music dock. */
   const showVideoStageControls = !hideVideoForMusic && !miniMusicBar
   /** Mini + video: transport/seek are on the video stage; a full-width blurred bottom bar only masks them. */
@@ -1199,9 +1205,9 @@ export default function Player({
   const displayCover = preferClientNowPlaying && playerStoreThumbnail
     ? playerStoreThumbnail
     : showMusicShell
-      ? (videoInfoState?.cover_art || (videoId ? albumCoverCache.get(videoId) : '') || loadingThumbnail || videoInfoState?.thumbnail || videoInfoState?.thumbnails?.[0]?.url || '')
-      : (displayThumbnailForInfo(videoInfoState) || loadingThumbnail)
-  const compactControlLayout = isMobileViewport || (isTouchDevice && isFullscreen)
+      ? (renderVideoInfo?.cover_art || (videoId ? albumCoverCache.get(videoId) : '') || loadingThumbnail || renderVideoInfo?.thumbnail || renderVideoInfo?.thumbnails?.[0]?.url || '')
+      : (displayThumbnailForInfo(renderVideoInfo) || loadingThumbnail)
+  const compactControlLayout = isMobileViewport || (isTouchDevice && effectiveFullscreen)
   const queueItem = queueIndex >= 0 ? queue[queueIndex] : null
   const queuedCurrent = queueItem?.videoId === videoId ? queueItem : null
   const prevQueueItem = queuedCurrent && queueIndex > 0 ? queue[queueIndex - 1] : null
@@ -1212,8 +1218,8 @@ export default function Player({
     [queue, queueSource?.kind],
   )
   const metadataMarkers = useMemo(
-    () => (queueMarkers.length === 0 ? (videoInfoState?.album_track_markers || []) : []),
-    [queueMarkers.length, videoInfoState?.album_track_markers],
+    () => (queueMarkers.length === 0 ? (renderVideoInfo?.album_track_markers || []) : []),
+    [queueMarkers.length, renderVideoInfo?.album_track_markers],
   )
   const playerMarkers = queueMarkers.length > 0 ? queueMarkers : metadataMarkers
   const markerScope = queueMarkers.length > 0 ? 'queue' : metadataMarkers.length > 0 ? 'video' : null
@@ -1252,24 +1258,24 @@ export default function Player({
     if (preferClientNowPlaying && (playerStoreTrack || playerStoreTitle)) {
       return playerStoreTrack || playerStoreTitle
     }
-    const raw = displayTitleForInfo(videoInfoState)
+    const raw = displayTitleForInfo(renderVideoInfo) || loadingTitle
     // For music (non-music-video), strip "Artist - " prefix that YouTube uploaders often include in titles
-    if (videoInfoState && mediaTypeFor(videoInfoState) === 'music' && !isMusicVideo(videoInfoState)) {
-      const artist = videoInfoState.artist || playerStoreArtist
+    if (renderVideoInfo && mediaTypeFor(renderVideoInfo) === 'music' && !isMusicVideo(renderVideoInfo)) {
+      const artist = renderVideoInfo.artist || playerStoreArtist
       if (artist && raw.startsWith(artist + ' - ')) {
         return raw.slice(artist.length + 3)
       }
     }
     return raw
-  }, [markerScope, activeMarkerIndex, playerMarkers, videoInfoState, playerStoreArtist, preferClientNowPlaying, playerStoreTrack, playerStoreTitle])
+  }, [markerScope, activeMarkerIndex, playerMarkers, renderVideoInfo, playerStoreArtist, preferClientNowPlaying, playerStoreTrack, playerStoreTitle, loadingTitle])
 
   /** Prefer album/library activation metadata over Invidious uploader/title when `preferClientNowPlaying`. */
   const shellArtistLabel = preferClientNowPlaying && playerStoreArtist
     ? playerStoreArtist
-    : (videoInfoState?.artist || playerStoreArtist || videoInfoState?.uploader || '')
+    : (renderVideoInfo?.artist || playerStoreArtist || renderVideoInfo?.uploader || '')
   const shellAlbumLabel = preferClientNowPlaying && playerStoreAlbum
     ? playerStoreAlbum
-    : (videoInfoState?.album || '')
+    : (renderVideoInfo?.album || '')
 
   const lyricClockTime = useMemo(() => {
     if (markerScope === 'video' && activeMarkerIndex >= 0) {
@@ -1290,7 +1296,6 @@ export default function Player({
     || !!videoInfoState.album
     || !!videoInfoState.music_video_type
   )
-  const canMarkMusicVideo = !mini && canMarkMusicVideoMetadata
 
   useEffect(() => {
     if (!videoId || !videoInfoState) return
@@ -1302,6 +1307,7 @@ export default function Player({
   useEffect(() => { qualityRef.current = selectedQuality }, [selectedQuality])
   useEffect(() => { ytdlpReadyRef.current = ytdlpReady }, [ytdlpReady])
   useEffect(() => { dlStatusRef.current = dlStatus }, [dlStatus])
+  useEffect(() => { lqStatusRef.current = lqStatus }, [lqStatus])
   useEffect(() => { durationRef.current = duration }, [duration])
   useEffect(() => { volumeRef.current = volume }, [volume])
   useEffect(() => { mutedRef.current = muted }, [muted])
@@ -1406,6 +1412,7 @@ export default function Player({
   useEffect(() => {
     setFallbackSuggestion(null)
     setSourceSelectionReady(false)
+    setForceVideoChrome(false)
     unavailableHandledRef.current = null
     bandcampFailedRef.current = false
   }, [videoId])
@@ -1413,6 +1420,23 @@ export default function Player({
   useEffect(() => {
     if (!videoId) return
     void fetchStoryboard(videoId)
+  }, [videoId])
+
+  useEffect(() => {
+    const lq = lowQRef.current
+    if (!lq) return
+    const update = () => setLowQBufferPct(getBufferPct(lq))
+    lq.addEventListener('progress', update)
+    lq.addEventListener('canplaythrough', update)
+    lq.addEventListener('loadedmetadata', update)
+    // Poll every second so debug readyState/duration values stay live
+    const poll = setInterval(update, 1000)
+    return () => {
+      lq.removeEventListener('progress', update)
+      lq.removeEventListener('canplaythrough', update)
+      lq.removeEventListener('loadedmetadata', update)
+      clearInterval(poll)
+    }
   }, [videoId])
 
   /** After any interaction shows chrome (`showControls`), hide again while playing (windowed + fullscreen, mobile + desktop). */
@@ -1432,11 +1456,18 @@ export default function Player({
     return () => clearInterval(id)
   }, [playMode, upgrading])
 
-  // Add/remove subtitle track on the video element
+  // Add/remove subtitle track on the video element. Cues are rendered manually from
+  // ABSOLUTE playback time (renderCueAtTime, driven by the rAF loop below) instead of the
+  // native cuechange event: on mux streams the element restarts at the seek point, so
+  // el.currentTime is offset by muxStart and the native activeCues desync from the
+  // absolute-from-0 cue timestamps by exactly muxStart after a seek.
   useEffect(() => {
     const el = activeVideoEl()
     if (!el) return
     if (trackElRef.current) { trackElRef.current.remove(); trackElRef.current = null }
+    textTrackRef.current = null
+    activeCueKeyRef.current = null
+    setActiveCueHtml(null)
     if (!activeSubLabel) return
     const track = document.createElement('track')
     track.kind = 'subtitles'
@@ -1444,13 +1475,67 @@ export default function Player({
     track.default = true
     el.appendChild(track)
     trackElRef.current = track
-    track.addEventListener('load', () => { track.track.mode = 'showing' }, { once: true })
+    const textTrack = track.track
+    textTrackRef.current = textTrack
+    // Keep the track parsed but invisible; the overlay is driven by renderCueAtTime.
+    textTrack.mode = 'hidden'
+    track.addEventListener('load', () => { textTrack.mode = 'hidden' }, { once: true })
+    return () => {
+      textTrackRef.current = null
+      activeCueKeyRef.current = null
+      setActiveCueHtml(null)
+    }
   }, [activeSubLabel, videoId, activeSlot])
+
+  // Render the cue active at the given ABSOLUTE time. Short-circuits unless the active cue
+  // boundary actually changes, so it is safe to call every animation frame.
+  const renderCueAtTime = useCallback((absTime: number) => {
+    const tt = textTrackRef.current
+    if (!tt) return
+    const cues = tt.cues
+    if (!cues || cues.length === 0) {
+      if (activeCueKeyRef.current !== null) { activeCueKeyRef.current = null; setActiveCueHtml(null) }
+      return
+    }
+    let match: TextTrackCue | null = null
+    for (let i = 0; i < cues.length; i++) {
+      const c = cues[i]
+      if (absTime >= c.startTime && absTime <= c.endTime) { match = c; break }
+    }
+    const key = match ? `${match.startTime}-${match.endTime}` : null
+    if (key === activeCueKeyRef.current) return
+    activeCueKeyRef.current = key
+    if (!match) { setActiveCueHtml(null); return }
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const anyCue = match as any
+    if (typeof anyCue.getCueAsHTML === 'function') {
+      const frag: DocumentFragment = anyCue.getCueAsHTML()
+      const tmp = document.createElement('div')
+      tmp.appendChild(frag)
+      setActiveCueHtml(tmp.innerHTML)
+    } else {
+      setActiveCueHtml(String(anyCue.text ?? ''))
+    }
+  }, [])
+
+  // Frame-accurate subtitle driver: while a track is active, match cues against absolute
+  // time (muxStart + el.currentTime) so they stay in sync on seeked mux streams.
+  useEffect(() => {
+    if (!activeSubLabel) return
+    let raf = 0
+    const tick = () => {
+      const el = activeVideoEl()
+      if (el) renderCueAtTime(muxStartRef.current + el.currentTime)
+      raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [activeSubLabel, activeSlot, renderCueAtTime])
 
   const setVideoSrc = useCallback((src: string) => {
     const el = activeVideoEl()
     if (!el) return
-    console.log('[Player] setVideoSrc:', src.substring(0, 80))
+    if (stallTimerRef.current) { clearTimeout(stallTimerRef.current); stallTimerRef.current = null }
     sourceChangingRef.current = true
     gotDataRef.current = false
     setLoadingStep('Opening stream')
@@ -1463,11 +1548,13 @@ export default function Player({
     el.removeAttribute('src')
     el.load()
     el.volume = volumeRef.current
-    el.muted = mutedRef.current
+    // Mute during temporary proxy phase so the brief proxy→mux handoff is silent.
+    el.muted = mutedRef.current || proxyUpgradeQualityRef.current > 0
     el.src = src
     el.load()
     setTimeout(() => { sourceChangingRef.current = false }, 800)
-    el.play().catch(() => {
+    el.play().catch((err: unknown) => {
+      if ((err as DOMException)?.name === 'AbortError') return
       setPaused(true)
       setShowControls(true)
     })
@@ -1477,7 +1564,6 @@ export default function Player({
     const t = start !== undefined ? start : resumeAtRef.current
     resumeAtRef.current = 0
     muxStartRef.current = t
-    console.log('[Player] starting mux, quality:', quality, 'start:', t)
     setLoadingStep('Preparing best quality stream')
     setUpgrading(true)
     setPlayMode('mux')
@@ -1489,13 +1575,40 @@ export default function Player({
     const t = start !== undefined ? start : resumeAtRef.current
     resumeAtRef.current = t
     muxStartRef.current = 0
-    console.log('[Player] opening local file at', t)
     setLoadingStep(dlMode === 'audio' ? 'Opening downloaded audio' : 'Opening downloaded file')
     setUpgrading(false)
     setPlayMode('local')
     setSourceSelectionReady(true)
     setVideoSrc(api.localUrl(id))
   }, [dlMode, setVideoSrc])
+
+  const doStartLq = useCallback((id: string, time: number) => {
+    const t = time
+    muxStartRef.current = 0
+    setLoadingStep('Opening low-quality fallback')
+    setUpgrading(false)
+    setPlayMode('lq')
+    playModeRef.current = 'lq'
+    setSourceSelectionReady(true)
+    setVideoSrc(api.lqUrl(id))
+    const el = activeVideoEl()
+    if (el && t > 0) {
+      const onMeta = () => { el.currentTime = t; el.removeEventListener('loadedmetadata', onMeta) }
+      el.addEventListener('loadedmetadata', onMeta, { once: true })
+    }
+  }, [setVideoSrc])
+
+  const doStartMpv = useCallback((id: string, quality: number, start?: number) => {
+    const t = start !== undefined ? start : 0
+    muxStartRef.current = 0
+    mpvFailedRef.current = false
+    setLoadingStep('Opening MPV stream (VPN fallback)…')
+    setUpgrading(false)
+    setPlayMode('mpv')
+    playModeRef.current = 'mpv'
+    setSourceSelectionReady(true)
+    setVideoSrc(api.mpvUrl(id, quality, t > 0 ? t : undefined))
+  }, [setVideoSrc])
 
   const doStartBandcamp = useCallback((source: MusicFallbackResponse, start?: number) => {
     const audioUrl = source.bandcamp_audio_url || ''
@@ -1517,24 +1630,51 @@ export default function Player({
     setPlayMode('proxy')
     setSourceSelectionReady(true)
     muxStartRef.current = 0
+    proxyUpgradeQualityRef.current = 0
     const combined = (info.formats || []).find((f) => f.has_audio)
-    if (combined) {
-      console.log('[Player] starting proxy with format:', combined.format_id)
+    const wantQuality = qualityRef.current > 360 ? qualityRef.current : 720
+    const combinedMeetsQuality = combined && (combined.height ?? 0) >= wantQuality
+    if (combinedMeetsQuality) {
+      // Proxy format already meets desired quality — use as-is
+      setVideoSrc(api.streamUrl(id, combined!.format_id))
+    } else if (combined && !muxFailedRef.current) {
+      // Start at lower quality for instant playback, auto-upgrade to mux after first data
+      proxyUpgradeQualityRef.current = wantQuality
+      setVideoSrc(api.streamUrl(id, combined.format_id))
+    } else if (combined) {
+      // Mux unavailable — use lower quality proxy as last resort
       setVideoSrc(api.streamUrl(id, combined.format_id))
     } else if (!muxFailedRef.current) {
-      console.log('[Player] no combined format, trying mux')
+      // No combined format at all — go straight to mux
       setUpgrading(true)
       setPlayMode('mux')
       const t = resumeAtRef.current
       resumeAtRef.current = 0
       muxStartRef.current = t
-      setVideoSrc(api.muxUrl(id, qualityRef.current > 360 ? qualityRef.current : 720, t > 0 ? t : undefined))
+      setVideoSrc(api.muxUrl(id, wantQuality, t > 0 ? t : undefined))
     } else {
       setError('Could not play video (no playable stream found)')
       setLoading(false)
       setUpgrading(false)
     }
   }, [setVideoSrc])
+
+  const startLowQStream = useCallback((id: string, formats: VideoInfo['formats']) => {
+    const lq = lowQRef.current
+    if (!lq || !formats?.length) return
+    const combined = [...formats]
+      .filter((f) => f.has_audio && f.height)
+      .sort((a, b) => (a.height ?? 9999) - (b.height ?? 9999))[0]
+      ?? formats.find((f) => f.has_audio)
+    if (!combined) return
+    const url = api.streamUrl(id, combined.format_id)
+    if (lowQSrcRef.current === url) return
+    lowQSrcRef.current = url
+    lq.muted = true
+    lq.preload = 'auto'
+    lq.src = url
+    lq.load()
+  }, [])
 
   const persistHistory = useCallback((force = false) => {
     const currentVideoId = currentIdRef.current
@@ -1595,6 +1735,41 @@ export default function Player({
     poll()
     return () => { cancelled = true; clearInterval(id) }
   }, [applyDownloadState, downloadRefreshKey, doStartLocal, playMode, sourceSelectionReady, videoId])
+
+  useEffect(() => {
+    setLqStatus('none')
+    lqStatusRef.current = 'none'
+    lqFailedRef.current = false
+    if (!videoId) return
+
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout>
+
+    async function poll() {
+      if (cancelled) return
+      try {
+        const data = await api.lqStatus(videoId)
+        if (cancelled) return
+        const s = (data.status || 'none') as typeof lqStatus
+        setLqStatus(s)
+        lqStatusRef.current = s
+        // Keep polling while status is non-terminal. `none` is common on the
+        // first check due to a race with backend background task startup.
+        if (s === 'downloading' || s === 'none') {
+          timer = setTimeout(poll, 5000)
+        }
+      } catch {
+        // Keep trying on transient errors; lq is optional.
+        if (!cancelled) timer = setTimeout(poll, 5000)
+      }
+    }
+
+    void poll()
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [videoId])
 
   const deleteDownloadIfInactive = useCallback((id: string) => {
     const routeVideoId = window.location.pathname === '/watch'
@@ -1785,12 +1960,6 @@ export default function Player({
             if (invHeights.length) setAllQualities(invHeights.sort((a, b) => b - a))
             setYtdlpReady(true)
             ytdlpReadyRef.current = true
-            if (!muxFailedRef.current && playModeRef.current === 'proxy' && dlStatusRef.current !== 'done') {
-              retryCountRef.current = 0
-              const el = activeVideoEl()
-              const t = el && Number.isFinite(el.currentTime) ? el.currentTime : 0
-              doStartMux(videoId, qualityRef.current > 360 ? qualityRef.current : 720, t)
-            }
           }).catch((e) => console.warn('[Player] yt-dlp formats failed (seamless):', e))
         }
         return
@@ -1800,6 +1969,7 @@ export default function Player({
       const currentQueueItem = queueState.queue[queueState.queueIndex]
       const queueSnapshot = currentQueueItem?.videoId === videoId ? currentQueueItem : null
       const switchingVideo = !!previousVideoId && previousVideoId !== videoId
+      setLoadingLog([])
       setLoadingStep(switchingVideo ? 'Loading next video' : 'Loading video')
       setLoadingTitle(queueSnapshot?.title || '')
       // Cache album art from the activation snapshot (music tracks pass cover_art as thumbnail)
@@ -1810,8 +1980,10 @@ export default function Player({
       if (queueSnapshot?.thumbnail) albumCoverCache.set(videoId, queueSnapshot.thumbnail)
       setLoadingThumbnail(albumCoverCache.get(videoId) || queueSnapshot?.thumbnail || '')
       setLoading(true)
+      loadingStepOverriddenRef.current = false
       setError(null)
-      setPlayMode('proxy')
+      setStreamError(null)
+      setPlayMode('mux')
       setYtdlpReady(false)
       ytdlpReadyRef.current = false
       setUpgrading(false)
@@ -1834,6 +2006,15 @@ export default function Player({
       gotDataRef.current = false
       retryCountRef.current = 0
       muxFailedRef.current = false
+      mpvFailedRef.current = false
+      proxyUpgradeQualityRef.current = 0
+      lowQSrcRef.current = ''
+      showLowQFallbackRef.current = false
+      setShowLowQFallback(false)
+      setMainBufferPct(0)
+      setLowQBufferPct(0)
+      const prevLQ = lowQRef.current
+      if (prevLQ) { prevLQ.pause(); prevLQ.removeAttribute('src'); prevLQ.load() }
       setSubtitles([])
       setActiveSubLabel(null)
       setPreferredSubLabel(null)
@@ -1909,11 +2090,44 @@ export default function Player({
         // Prefer cached album art over video thumbnail; update cache if cover_art is now available
         if (data.cover_art) albumCoverCache.set(videoId, data.cover_art)
         setLoadingThumbnail(albumCoverCache.get(videoId) || displayThumbnailForInfo(data))
-        setLoadingStep('Preparing playback')
         const apiDur = data.duration || 0
         apiDurationRef.current = apiDur
         setDuration(apiDur)
         durationRef.current = apiDur
+
+        // Both Invidious and yt-dlp failed — try MPV stream as fallback
+        if (data.stream_error?.ytdlp) {
+          setStreamError(data.stream_error)
+          if (!mpvFailedRef.current) {
+            setLoadingStep('Invidious, browser & yt-dlp blocked — trying MPV fallback…')
+            doStartMpv(videoId, qualityRef.current > 360 ? qualityRef.current : 720)
+            return
+          }
+          const { bot_detected, invidious, ytdlp, camoufox } = data.stream_error
+          let msg: string
+          if (bot_detected) {
+            msg = 'IP blocked by YouTube — every route failed (Invidious, browser, yt-dlp, MPV). The server is rotating exit IPs; try again in a moment.'
+          } else if (invidious && ytdlp) {
+            msg = 'Playback unavailable — all sources failed (Invidious, browser, yt-dlp, MPV).'
+          } else {
+            msg = `Playback unavailable: ${ytdlp || camoufox || invidious || 'unknown error'}`
+          }
+          setError(msg)
+          setLoading(false)
+          return
+        }
+
+        // Note in the loading log when a fallback source served the metadata.
+        // Append directly (not via setLoadingStep) so it survives React batching
+        // with the 'Preparing playback' step that immediately follows.
+        if (data.source && data.source !== 'invidious') {
+          const label = data.source === 'camoufox' ? 'browser fallback'
+            : data.source === 'ytdlp' ? 'yt-dlp'
+            : data.source
+          const note = `Loaded via ${label}`
+          setLoadingLog(prev => (prev[prev.length - 1] === note ? prev : [...prev.slice(-11), note]))
+        }
+        setLoadingStep('Preparing playback')
 
         const invHeights = [...new Set(
           (data.formats || []).filter((f) => f.height).map((f) => f.height!)
@@ -1923,17 +2137,6 @@ export default function Player({
         activatePlayer(videoId, playerSnapshotFromInfo(data))
         persistHistory(true)
         if (data.subtitles?.length) setSubtitles(data.subtitles)
-
-        let initialBandcampSource: MusicFallbackResponse | null = null
-        if (data.playback_kind === 'music' && !data.is_music_video) {
-          initialBandcampSource = await api.musicFallback({
-            video_id: videoId,
-            title: queueSnapshot?.title || '',
-            artist: queueSnapshot?.author || '',
-          }).catch(() => null)
-          if (cancelled) return
-          setFallbackSuggestion(initialBandcampSource)
-        }
 
         const initialDownloadState = await api.downloadStatus(videoId).catch(() => null)
         if (cancelled) return
@@ -1948,12 +2151,20 @@ export default function Player({
             setSourceSelectionReady(true)
             return
           }
-          // Always start YouTube first; Bandcamp is only used as a fallback when YouTube fails.
-          doStartProxy(videoId, data)
-          setSourceSelectionReady(true)
+          // Proxy-first for instant start, then auto-upgrade to mux (unless resuming mid-video)
+          const hasProxyFormat = data.formats?.some((f: {has_audio?: boolean}) => f.has_audio)
+          const resumePos = resumeAtRef.current > 0 ? resumeAtRef.current : displayTimeRef.current
+          if (hasProxyFormat && resumePos <= 10) {
+            doStartProxy(videoId, data)
+          } else {
+            doStartMux(videoId, qualityRef.current > 360 ? qualityRef.current : 720, resumePos > 0 ? resumePos : undefined)
+          }
+          // Start concurrent lowQ stream at the same frame as the main stream
+          // so it has no head start to buffer t=0 and trigger the fallback on initial load.
+          if (data.formats?.length) startLowQStream(videoId, data.formats)
         })
 
-        // Fetch yt-dlp formats unless the local file is already ready.
+        // Fetch yt-dlp formats to populate quality list.
         api.ytdlpFormats(videoId).then((fmts) => {
           if (cancelled || currentIdRef.current !== videoId) return
           const heights = [...new Set([
@@ -1963,16 +2174,14 @@ export default function Player({
           setAllQualities(heights.sort((a, b) => b - a))
           setYtdlpReady(true)
           ytdlpReadyRef.current = true
-          if (!muxFailedRef.current && playModeRef.current === 'proxy' && dlStatusRef.current !== 'done') {
-            console.log('[Player] yt-dlp ready, switching to mux (default)')
-            retryCountRef.current = 0
-            doStartMux(videoId, qualityRef.current > 360 ? qualityRef.current : 720, displayTimeRef.current)
-          }
         }).catch((e) => console.warn('[Player] yt-dlp formats failed:', e))
       } catch (e: unknown) {
         if (!cancelled) {
           const message = e instanceof Error ? e.message : 'Failed to load video'
-          if (queuedCurrent || queueSnapshot) {
+          if (!mpvFailedRef.current) {
+            setLoadingStep('Video info failed — trying MPV fallback…')
+            doStartMpv(videoId, qualityRef.current > 360 ? qualityRef.current : 720)
+          } else if (queuedCurrent || queueSnapshot) {
             await handleUnavailableTrack('Track unavailable on YouTube.', queueSnapshot?.title || '', queueSnapshot?.author || '')
           } else {
             setError(message)
@@ -2121,6 +2330,20 @@ export default function Player({
     const dur = durationRef.current
     setDisplayTime(t)
     displayTimeRef.current = t
+    if (stallRecoverCountRef.current > 0 && t - stallAnchorTimeRef.current > 1.5) stallRecoverCountRef.current = 0
+
+    if (!showLowQFallbackRef.current) {
+      const lq = lowQRef.current
+      if (lq && lowQSrcRef.current) {
+        if (Math.abs(lq.currentTime - t) > 3) {
+          try { lq.currentTime = t } catch { /* ignore */ }
+        }
+        if (el.paused !== lq.paused) {
+          if (el.paused) lq.pause()
+          else lq.play().catch(() => {})
+        }
+      }
+    }
 
     const wholeSeconds = Math.floor(t)
     if (lastSyncedSecondRef.current !== wholeSeconds) {
@@ -2184,16 +2407,66 @@ export default function Player({
     }, 5000)
   }, [persistHistory, syncPlayback])
 
+  // Poll ytdlp-status while loading to surface backend messages (reconnecting VPN, etc.)
+  useEffect(() => {
+    if (!loading || !videoId) return
+    const poll = setInterval(async () => {
+      try {
+        const st = await api.ytdlpStatus(videoId)
+        if (st.message && !loadingStepOverriddenRef.current) {
+          // 'rotating' = server is switching to a fresh exit IP after a YouTube
+          // bot-block; 'reconnecting' kept for backward compat.
+          if (st.status === 'rotating' || st.status === 'reconnecting') setLoadingStep(st.message)
+          else if (st.status === 'extracting' && loadingStep === 'Loading video') setLoadingStep('Fetching stream info…')
+        }
+      } catch { /* ignore */ }
+    }, 2500)
+    return () => clearInterval(poll)
+  }, [loading, videoId, loadingStep])
+
+  // Append each new loadingStep to the log so the full attempt history stays visible.
+  useEffect(() => {
+    if (!loadingStep) return
+    setLoadingLog(prev => {
+      if (prev[prev.length - 1] === loadingStep) return prev
+      return [...prev.slice(-11), loadingStep]
+    })
+  }, [loadingStep])
+
   const onLoadedData = useCallback((e: React.SyntheticEvent<HTMLVideoElement>) => {
     if (e.currentTarget !== activeVideoEl()) return
-    console.log('[Player] loadeddata fired')
     const el = activeVideoEl()
+    if (el) setMainBufferPct(getBufferPct(el))
     setLoadingStep('Ready')
     setLoading(false)
-    setUpgrading(false)
-    setPaused(el?.paused ?? false)
     gotDataRef.current = true
     retryCountRef.current = 0
+
+    // Proxy stream just became playable — trigger mux upgrade if pending
+    if (playModeRef.current === 'proxy' && proxyUpgradeQualityRef.current > 0 && !muxFailedRef.current) {
+      const q = proxyUpgradeQualityRef.current
+      proxyUpgradeQualityRef.current = 0
+      const t = resumeAtRef.current > 0 ? resumeAtRef.current : displayTimeRef.current
+      resumeAtRef.current = 0
+      setUpgrading(true)
+      setPlayMode('mux')
+      muxStartRef.current = t
+      setVideoSrc(api.muxUrl(currentIdRef.current, q, t > 0 ? t : undefined))
+      return
+    }
+
+    // No mux upgrade was taken (e.g. mux had already failed). Drop any stale pending-upgrade
+    // flag and restore the user's real mute state — otherwise the temporary proxy-phase mute
+    // (setVideoSrc) sticks and the stream plays silently at random (issue #1: no audio).
+    if (playModeRef.current === 'proxy' && proxyUpgradeQualityRef.current > 0) {
+      proxyUpgradeQualityRef.current = 0
+    }
+    if (el && el.muted && !mutedRef.current) {
+      el.muted = false
+    }
+
+    setUpgrading(false)
+    setPaused(el?.paused ?? false)
 
     if (playModeRef.current !== 'mux' && resumeAtRef.current > 10) {
       const el = activeVideoEl()
@@ -2202,7 +2475,7 @@ export default function Player({
       displayTimeRef.current = resumeAtRef.current
       resumeAtRef.current = 0
     }
-  }, [])
+  }, [setVideoSrc])
 
   // Use video element duration — proxy streams always have accurate duration.
   // Mux: clamp API duration to the demuxed media timeline (see syncMuxDurationFromElement).
@@ -2220,19 +2493,131 @@ export default function Player({
     durationRef.current = el.duration
   }, [syncMuxDurationFromElement])
 
+  // Return from the low-quality stall fallback to the main stream, but only once main has
+  // buffered >= 3s ahead of the LIVE resume position (where LQ has played to) rather than the
+  // frozen stall point. Measuring against the stall point made us seek main into an un-buffered
+  // region and immediately re-stall, so HQ never stuck and the player sat on low quality
+  // (issue #2: quality drops / won't recover).
+  const tryLeaveLowQFallback = useCallback((el: HTMLVideoElement) => {
+    if (!showLowQFallbackRef.current) return
+    const lq = lowQRef.current
+    const playing = !!(lq && !lq.paused && lq.currentTime > 0)
+    const lqPos = playing ? lq!.currentTime : displayTimeRef.current
+    const mainTarget = playModeRef.current === 'mux' ? Math.max(0, lqPos - muxStartRef.current) : lqPos
+    let bufferedAhead = 0
+    for (let i = 0; i < el.buffered.length; i++) {
+      if (el.buffered.start(i) <= mainTarget + 0.5 && el.buffered.end(i) > mainTarget) {
+        bufferedAhead = el.buffered.end(i) - mainTarget
+        break
+      }
+    }
+    if (bufferedAhead < 3) return
+    if (playing) {
+      try { el.currentTime = mainTarget } catch { /* ignore */ }
+      setDisplayTime(lqPos)
+      displayTimeRef.current = lqPos
+    }
+    showLowQFallbackRef.current = false
+    setShowLowQFallback(false)
+    lq?.pause()
+  }, [])
+
   const onProgress = useCallback((e: React.SyntheticEvent<HTMLVideoElement>) => {
     if (e.currentTarget !== activeVideoEl()) return
-    if (playModeRef.current !== 'mux') return
     const el = activeVideoEl()
     if (!el) return
-    syncMuxDurationFromElement(el)
-  }, [syncMuxDurationFromElement])
+    setMainBufferPct(getBufferPct(el))
+    if (playModeRef.current === 'mux') syncMuxDurationFromElement(el)
+    // Leave LQ fallback once main has >= 3s buffered ahead of the live resume position.
+    tryLeaveLowQFallback(el)
+  }, [syncMuxDurationFromElement, tryLeaveLowQFallback])
 
   const onCanPlay = useCallback((e: React.SyntheticEvent<HTMLVideoElement>) => {
     if (e.currentTarget !== activeVideoEl()) return
     gotDataRef.current = true
+    if (stallTimerRef.current) { clearTimeout(stallTimerRef.current); stallTimerRef.current = null }
+    stallRecoverCountRef.current = 0
     setError(null)
-  }, [])
+    tryLeaveLowQFallback(e.currentTarget)
+  }, [tryLeaveLowQFallback])
+
+  // Re-kick the current stream at its current position when it stalls with no error event.
+  // Counts attempts so a permanently-dead stream eventually surfaces a message instead of
+  // looping forever (issue #3: silent stall, no restart, no message).
+  const recoverFromStall = useCallback(() => {
+    const el = activeVideoEl()
+    if (!el || el.paused) return
+    if (currentIdRef.current !== videoId) return
+    const mode = playModeRef.current
+    const at = displayTimeRef.current
+    stallAnchorTimeRef.current = at
+    stallRecoverCountRef.current += 1
+    console.warn(`[Player] stall watchdog firing mode=${mode} at=${at.toFixed(1)} attempt=${stallRecoverCountRef.current}`)
+    if (stallRecoverCountRef.current > MAX_STALL_RECOVERIES) {
+      stallRecoverCountRef.current = 0
+      setError('Playback stalled — press play to retry')
+      setLoading(false)
+      setUpgrading(false)
+      return
+    }
+    setError(null)
+    setLoading(true)
+    if (mode === 'mux') {
+      setLoadingStep('Stream stalled — reconnecting (yt-dlp mux)…')
+      doStartMux(videoId, qualityRef.current > 360 ? qualityRef.current : 720, at)
+    } else if (mode === 'proxy' && infoRef.current) {
+      setLoadingStep('Stream stalled — reconnecting (direct stream)…')
+      resumeAtRef.current = at
+      doStartProxy(videoId, infoRef.current)
+    } else if (mode === 'local') {
+      setLoadingStep('Playback stalled — reopening file…')
+      doStartLocal(videoId, at)
+    } else {
+      // Unknown/other mode: nudge the element to kick the decode pipeline.
+      setLoading(false)
+      try { el.currentTime = el.currentTime + 0.01 } catch { /* ignore */ }
+      el.play().catch(() => {})
+    }
+  }, [videoId, doStartMux, doStartProxy, doStartLocal])
+
+  const armStallWatchdog = useCallback(() => {
+    if (stallTimerRef.current) return
+    stallAnchorTimeRef.current = displayTimeRef.current
+    stallTimerRef.current = window.setTimeout(() => {
+      stallTimerRef.current = null
+      const el = activeVideoEl()
+      if (!el || el.paused) return
+      // Recovered on its own: time advanced, or the element now has playable data ahead.
+      if (Math.abs(displayTimeRef.current - stallAnchorTimeRef.current) > 0.75) return
+      if (el.readyState >= 3) return
+      recoverFromStall()
+    }, STALL_TIMEOUT_MS) as unknown as number
+  }, [recoverFromStall])
+
+  useEffect(() => () => { if (stallTimerRef.current) clearTimeout(stallTimerRef.current) }, [])
+
+  const onMainVideoWaiting = useCallback((e: React.SyntheticEvent<HTMLVideoElement>) => {
+    if (e.currentTarget !== activeVideoEl()) return
+    if (showLowQFallbackRef.current) return
+    if (sourceChangingRef.current) return
+    const lq = lowQRef.current
+    const t = displayTimeRef.current
+    // Prefer an instant low-quality fallback if one is already buffered at this position.
+    if (lq && lowQSrcRef.current) {
+      const buf = lq.buffered
+      for (let i = 0; i < buf.length; i++) {
+        if (t >= buf.start(i) && t <= buf.end(i)) {
+          showLowQFallbackRef.current = true
+          setShowLowQFallback(true)
+          try { lq.currentTime = t } catch { /* ignore */ }
+          lq.play().catch(() => {})
+          return
+        }
+      }
+    }
+    // No instant fallback — arm the watchdog so a hung stream self-heals instead of freezing.
+    armStallWatchdog()
+  }, [armStallWatchdog])
 
   const onVideoError = useCallback((e: React.SyntheticEvent<HTMLVideoElement>) => {
     if (e.currentTarget !== activeVideoEl()) {
@@ -2264,6 +2649,8 @@ export default function Player({
         setError(null)
         setLoading(true)
         setUpgrading(false)
+        resumeAtRef.current = displayTimeRef.current
+        setLoadingStep('yt-dlp mux failed — trying direct stream…')
         doStartProxy(videoId, infoRef.current)
       } else {
         setError('Could not play video')
@@ -2280,12 +2667,33 @@ export default function Player({
         setError(null)
         setLoading(true)
         setUpgrading(false)
+        setLoadingStep('Bandcamp stream failed — trying direct stream…')
         doStartProxy(videoId, infoRef.current)
       } else {
         setError('Could not play track')
         setLoading(false)
         setUpgrading(false)
       }
+      return
+    }
+
+    if (mode === 'mpv') {
+      mpvFailedRef.current = true
+      setError('Could not play video — all sources failed (Invidious, yt-dlp, MPV)')
+      setLoading(false)
+      setUpgrading(false)
+      return
+    }
+
+    if (mode === 'lq') {
+      lqFailedRef.current = true
+      if (queuedCurrent) {
+        void handleUnavailableTrack('Track unavailable.', queuedCurrent.title, queuedCurrent.author || '')
+        return
+      }
+      setError('Could not play video')
+      setLoading(false)
+      setUpgrading(false)
       return
     }
 
@@ -2299,6 +2707,8 @@ export default function Player({
       retryCountRef.current++
       const attempt = retryCountRef.current
       setProxyAttempt(attempt + 1)
+      const wait = attempt
+      setLoadingStep(`Direct stream error — retry ${attempt}/${MAX_RETRIES} in ${wait}s…`)
       setTimeout(() => {
         if (currentIdRef.current !== videoId) return
         const info = infoRef.current
@@ -2309,7 +2719,19 @@ export default function Player({
 
     if (mode === 'proxy' && !muxFailedRef.current) {
       retryCountRef.current = 0
+      setLoadingStep('Direct stream exhausted — switching to yt-dlp mux…')
       doStartMux(videoId, qualityRef.current > 360 ? qualityRef.current : 720, displayTimeRef.current)
+      return
+    }
+
+    // LQ fallback — last resort before giving up
+    if (!lqFailedRef.current && lqStatusRef.current === 'done') {
+      lqFailedRef.current = true
+      setError(null)
+      setLoading(true)
+      setUpgrading(false)
+      setLoadingStep('All streams failed — trying low-quality fallback…')
+      doStartLq(videoId, displayTimeRef.current)
       return
     }
 
@@ -2321,7 +2743,7 @@ export default function Player({
     setError('Could not play video')
     setLoading(false)
     setUpgrading(false)
-  }, [videoId, doStartProxy, doStartMux, handleUnavailableTrack, queuedCurrent])
+  }, [videoId, doStartProxy, doStartMux, doStartLq, doStartMpv, handleUnavailableTrack, queuedCurrent])
 
   const onEnded = useCallback((e: React.SyntheticEvent<HTMLVideoElement>) => {
     if (e.currentTarget !== activeVideoEl()) return
@@ -2549,24 +2971,6 @@ export default function Player({
     } catch { /* ignore */ }
   }
 
-  async function handleSheetRating(nextRating: number) {
-    if (!videoId || sheetRatingLoading) return
-    const resolved = sheetRating === nextRating ? null : (nextRating as VideoRating)
-    setSheetRatingLoading(true)
-    try {
-      if (resolved == null) {
-        await api.removeRating(videoId)
-        setSheetRating(null)
-      } else {
-        await api.setRating(videoId, resolved)
-        setSheetRating(resolved)
-      }
-    } catch { /* ignore */ }
-    finally {
-      setSheetRatingLoading(false)
-    }
-  }
-
   function handleStopPlayback() {
     const el = activeVideoEl()
     if (el) {
@@ -2583,8 +2987,8 @@ export default function Player({
   }
 
   function handleEnterMusicChrome() {
+    setForceVideoChrome(false)
     setPreferMusicChrome(true)
-    useSearchModeStore.getState().setSearchMode('music')
     useCategoryPanel.getState().setSidebarOpen(false)
     const info = videoInfoState || infoRef.current
     if (info) {
@@ -2595,8 +2999,8 @@ export default function Player({
   }
 
   function handleExitMusicChrome() {
+    setForceVideoChrome(true)
     setPreferMusicChrome(false)
-    useSearchModeStore.getState().setSearchMode('video')
     useMusicPanel.getState().setSidebarOpen(false)
     const info = videoInfoState || infoRef.current
     if (info) {
@@ -2643,6 +3047,7 @@ export default function Player({
         }
         setDisplayTime(time)
         displayTimeRef.current = time
+        if (lowQSrcRef.current) try { lowQRef.current && (lowQRef.current.currentTime = time) } catch { /* ignore */ }
         return
       }
       doStartMux(videoId, qualityRef.current > 360 ? qualityRef.current : 720, time)
@@ -2653,6 +3058,7 @@ export default function Player({
       el.currentTime = time
       setDisplayTime(time)
       displayTimeRef.current = time
+      if (lowQSrcRef.current) try { lowQRef.current && (lowQRef.current.currentTime = time) } catch { /* ignore */ }
     }
   }
 
@@ -2704,13 +3110,6 @@ export default function Player({
     setActiveSubLabel(null)
   }
 
-  function enableCaptions(label?: string | null) {
-    const nextLabel = label ?? preferredSubLabel ?? subtitles[0]?.label ?? null
-    if (!nextLabel) return
-    setPreferredSubLabel(nextLabel)
-    setActiveSubLabel(nextLabel)
-  }
-
   function handleCaptionLanguageSelect(label: string | null) {
     if (!label) {
       disableCaptions()
@@ -2721,10 +3120,32 @@ export default function Player({
   }
 
   function toggleFullscreen() {
-    const c = containerRef.current
-    if (!c) return
-    if (!document.fullscreenElement) c.requestFullscreen().catch(() => {})
-    else document.exitFullscreen()
+    const currentCss = usePlayerStore.getState().cssFullscreen
+    const host = containerRef.current ?? document.documentElement
+    const isCurrentlyFullscreen = !!document.fullscreenElement || currentCss
+
+    if (!isCurrentlyFullscreen) {
+      // requestFullscreen rejects asynchronously (gesture/permission denied), so a
+      // synchronous try/catch can't see it - handle the promise to keep the CSS fallback live.
+      const req = (host as HTMLElement).requestFullscreen?.()
+      if (req && typeof req.then === 'function') {
+        req.then(() => setCssFullscreen(false)).catch((e) => {
+          console.warn('[Player] requestFullscreen failed', e)
+          setCssFullscreen(true)
+        })
+      } else {
+        // No browser fullscreen API available - use CSS fullscreen.
+        setCssFullscreen(true)
+      }
+    } else {
+      // Exit fullscreen (both browser and CSS)
+      if (document.fullscreenElement) {
+        document.exitFullscreen?.().catch((e) => {
+          console.warn('[Player] exitFullscreen failed', e)
+        })
+      }
+      setCssFullscreen(false)
+    }
   }
 
   function clearHideTimer() {
@@ -2796,12 +3217,12 @@ export default function Player({
   }
 
   function onMouseMove() {
-    if (compactControlLayout || openMenu) return
+    if (isMobileViewport || openMenu) return
     bumpControlsVisibility(DESKTOP_CONTROL_HIDE_MS)
   }
 
   function onMouseLeave(e: MouseEvent<HTMLDivElement>) {
-    if (compactControlLayout || openMenu) return
+    if (isMobileViewport || openMenu) return
     const related = e.nativeEvent.relatedTarget as Node | null
     if (related && containerRef.current?.contains(related)) return
     if (scrubPreviewPortalHoverRef.current) return
@@ -2818,26 +3239,39 @@ export default function Player({
     }
     if (count <= 0) return
 
+    if (side !== 'center') {
+      if (!IS_MOBILE_UA) return
+      // Any number of side taps: 5s per tap (already seeked immediately on desktop center;
+      // this path handles paused-state side taps that went through the timer)
+      const seconds = count * 5
+      doSeek(displayTimeRef.current + (side === 'left' ? -seconds : seconds))
+      setSeekRipple({ side, seconds })
+      window.setTimeout(() => setSeekRipple(null), 600)
+      bumpControlsVisibility(compactControlLayout ? MOBILE_CONTROL_HIDE_MS : DESKTOP_CONTROL_HIDE_MS)
+      return
+    }
+
     if (count >= 2) {
-      if (side !== 'center') {
-        const seconds = Math.max(5, (count - 1) * 5)
-        doSeek(displayTimeRef.current + (side === 'left' ? -seconds : seconds))
-        setSeekRipple({ side, seconds })
-        window.setTimeout(() => setSeekRipple(null), 800)
-      } else if (!musicNowPlayingGestures) {
-        toggleFullscreen()
-      }
+      if (!musicNowPlayingGestures) toggleFullscreen()
       bumpControlsVisibility()
       return
     }
 
+    // center single tap
     if (compactControlLayout && !musicNowPlayingGestures) {
+      if (pausedRef.current) {
+        const el = activeVideoEl()
+        setPlayPulseIcon(el?.paused ? 'play' : 'pause')
+        togglePlay()
+        setPlayPulse(true)
+        window.setTimeout(() => setPlayPulse(false), 800)
+      }
       bumpControlsVisibility(MOBILE_CONTROL_HIDE_MS)
       return
     }
 
     const el = activeVideoEl()
-    setPlayPulseIcon(el?.paused ? '▶' : '⏸')
+    setPlayPulseIcon(el?.paused ? 'play' : 'pause')
     togglePlay()
     setPlayPulse(true)
     window.setTimeout(() => setPlayPulse(false), 800)
@@ -2845,56 +3279,44 @@ export default function Player({
   }
 
   function resolveVideoSideSeekSequence() {
-    const count = videoSideTapCountRef.current
-    const side = videoSideTapSideRef.current
     videoSideTapCountRef.current = 0
     if (videoSideTapTimerRef.current) {
       clearTimeout(videoSideTapTimerRef.current)
       videoSideTapTimerRef.current = null
     }
-    if (count <= 0) return
-
-    if (count >= 2) {
-      const seconds = Math.max(5, (count - 1) * 5)
-      doSeek(displayTimeRef.current + (side === 'left' ? -seconds : seconds))
-      setSeekRipple({ side, seconds })
-      window.setTimeout(() => setSeekRipple(null), 800)
-      bumpControlsVisibility(compactControlLayout ? MOBILE_CONTROL_HIDE_MS : DESKTOP_CONTROL_HIDE_MS)
-      return
-    }
-
-    if (compactControlLayout && !musicNowPlayingGestures) {
-      bumpControlsVisibility(MOBILE_CONTROL_HIDE_MS)
-    } else {
-      bumpControlsVisibility(DESKTOP_CONTROL_HIDE_MS)
-    }
+    setSeekRipple(null)
   }
 
   function handleVideoSideSeekClick(side: 'left' | 'right', e: React.MouseEvent) {
     e.stopPropagation()
+    if (!IS_MOBILE_UA) return
     if ((e.target as HTMLElement).closest('[data-controls]')) return
     if (openMenu) {
       setOpenMenu(null)
       if (compactControlLayout) scheduleControlsHide(MOBILE_CONTROL_HIDE_MS)
       return
     }
-    if (
-      videoSideTapTimerRef.current &&
-      videoSideTapCountRef.current > 0 &&
-      videoSideTapSideRef.current !== side
-    ) {
-      resolveVideoSideSeekSequence()
+    // Reset count when switching sides
+    if (videoSideTapSideRef.current !== side && videoSideTapCountRef.current > 0) {
+      videoSideTapCountRef.current = 0
+      setSeekRipple(null)
     }
-    videoSideTapCountRef.current++
     videoSideTapSideRef.current = side
+    videoSideTapCountRef.current++
+
+    const SEEK_PER_TAP = 5
+    doSeek(displayTimeRef.current + (side === 'left' ? -SEEK_PER_TAP : SEEK_PER_TAP))
+    setSeekRipple({ side, seconds: videoSideTapCountRef.current * SEEK_PER_TAP })
+
     if (videoSideTapTimerRef.current) clearTimeout(videoSideTapTimerRef.current)
-    videoSideTapTimerRef.current = window.setTimeout(resolveVideoSideSeekSequence, TAP_SEQUENCE_WINDOW_MS)
+    videoSideTapTimerRef.current = window.setTimeout(resolveVideoSideSeekSequence, 600)
+    bumpControlsVisibility(compactControlLayout ? MOBILE_CONTROL_HIDE_MS : DESKTOP_CONTROL_HIDE_MS)
   }
 
   // Unified tap handler on the container — all clicks bubble up here.
   // data-controls attribute on the controls bar lets us filter those out.
   function handleContainerClick(e: React.MouseEvent<HTMLDivElement>) {
-    if ((e.target as HTMLElement).closest('[data-video-stage]')) return
+    if ((e.target as HTMLElement).closest('[data-video-stage]') && !pausedRef.current) return
     if ((e.target as HTMLElement).closest('[data-mini-video-tap]')) return
     if ((e.target as HTMLElement).closest('[data-controls]')) return
     if (openMenu) {
@@ -2920,6 +3342,19 @@ export default function Player({
       resolveTapSequence()
     }
 
+    // Desktop center click: immediate play/pause (no timer delay needed)
+    if (side === 'center' && !compactControlLayout && !musicNowPlayingGestures) {
+      if (tapTimerRef.current) { clearTimeout(tapTimerRef.current); tapTimerRef.current = null }
+      tapCountRef.current = 0
+      const el = activeVideoEl()
+      setPlayPulseIcon(el?.paused ? 'play' : 'pause')
+      togglePlay()
+      setPlayPulse(true)
+      window.setTimeout(() => setPlayPulse(false), 800)
+      bumpControlsVisibility(DESKTOP_CONTROL_HIDE_MS)
+      return
+    }
+
     tapCountRef.current++
     tapSideRef.current = side
 
@@ -2935,8 +3370,8 @@ export default function Player({
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'BUTTON' || target?.closest('[data-controls-menu]')) return
       switch (e.key) {
         case ' ': case 'k': e.preventDefault(); togglePlay(); break
-        case 'ArrowLeft': case 'j': e.preventDefault(); doSeek(displayTimeRef.current - 10); break
-        case 'ArrowRight': case 'l': e.preventDefault(); doSeek(displayTimeRef.current + 10); break
+        case 'ArrowLeft': case 'j': e.preventDefault(); doSeek(displayTimeRef.current - 5); break
+        case 'ArrowRight': case 'l': e.preventDefault(); doSeek(displayTimeRef.current + 5); break
         case 'f': e.preventDefault(); toggleFullscreen(); break
         case 'm': e.preventDefault(); toggleMute(); break
       }
@@ -3003,17 +3438,6 @@ export default function Player({
     })
   }, [activeLyricIndex, lyricsOpen])
 
-  const sourceLabel = playMode === 'bandcamp' ? 'bandcamp' : playMode === 'local' ? 'local' : playMode === 'mux' ? 'yt-dlp' : 'inv'
-  const sourceTone = playMode === 'local' ? 'success' : playMode === 'proxy' ? 'warning' : 'accent'
-  const sourceDescription = playMode === 'bandcamp'
-    ? 'Playing the Bandcamp track stream. YouTube remains available as fallback.'
-    : playMode === 'local'
-    ? (dlMode === 'audio' ? 'Playing the downloaded audio file.' : 'Playing the downloaded local file.')
-    : playMode === 'mux'
-      ? 'Playing the best available muxed stream.'
-      : 'Playing the Invidious-compatible proxy stream.'
-  const sourceDotClass = playMode === 'bandcamp' ? 'bg-accent' : playMode === 'local' ? 'bg-emerald-300' : playMode === 'mux' ? 'bg-accent' : 'bg-yellow-300'
-  const qualityLabel = `${selectedQuality}p`
   const soundLabel = muted || volume === 0 ? 'Muted' : `Volume ${Math.round(volume * 100)}%`
   const useBareTransportChrome = true
 
@@ -3072,7 +3496,7 @@ export default function Player({
       >
         {verticalMini && openMenu === 'sound' ? (
           <div
-            className="pointer-events-auto absolute bottom-full right-0 z-[35] mb-1 flex flex-col items-center rounded-app border border-white/12 bg-black/92 px-2 pb-2 pt-2 shadow-[0_12px_40px_rgba(0,0,0,0.55)] backdrop-blur-sm"
+            className="pointer-events-auto absolute bottom-full right-0 z-[35] mb-1 flex flex-col items-center rounded-panel border border-white/12 bg-black/92 px-2 pb-2 pt-2 shadow-[0_12px_40px_rgba(0,0,0,0.55)] backdrop-blur-sm"
             onPointerDown={(e) => e.stopPropagation()}
           >
             <span className="mb-2 text-[10px] tabular-nums text-white/60">
@@ -3153,8 +3577,12 @@ export default function Player({
     }
   }, [controlsVisible])
 
-  const mobileSettingsModalMaxHeight = isFullscreen ? 'min(82vh, 38rem)' : 'min(76vh, 34rem)'
-  const portalHost = typeof document === 'undefined' ? null : (document.fullscreenElement ?? document.body)
+  const mobileSettingsModalMaxHeight = effectiveFullscreen ? 'min(82vh, 38rem)' : 'min(76vh, 34rem)'
+  // In CSS fullscreen the player wrapper sits at z-[490] (App.tsx), above body-level fixed elements (z-[360]).
+  // Portal modals into the player container so they stack inside the same context above the control bar (z-10).
+  const portalHost = typeof document === 'undefined' ? null
+    : document.fullscreenElement
+    ?? (cssFullscreen ? (containerRef.current ?? document.body) : document.body)
   const fullscreenSafeTop = 'max(0.75rem, env(safe-area-inset-top, 0.75rem))'
   const fullscreenSafeBottom = 'max(0.75rem, env(safe-area-inset-bottom, 0.75rem))'
 
@@ -3272,7 +3700,7 @@ export default function Player({
         <div
           data-controls=""
           data-controls-menu=""
-          className="flex w-[min(24rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-[26px] border border-white/12 bg-[rgba(4,9,18,0.96)] shadow-[0_28px_80px_rgba(0,0,0,0.58)] backdrop-blur-xl"
+          className="flex w-[min(24rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-sheet border border-white/12 bg-[rgba(4,9,18,0.96)] shadow-[0_28px_80px_rgba(0,0,0,0.58)] backdrop-blur-xl"
           style={{ maxHeight: mobileSettingsModalMaxHeight }}
           onClick={(event) => event.stopPropagation()}
         >
@@ -3363,6 +3791,24 @@ export default function Player({
                       </span>
                     </span>
                   </PlayerMenuItem>
+                  {lqStatus !== 'none' && (
+                    <PlayerMenuItem
+                      onClick={() => { doStartLq(videoId, displayTimeRef.current); setOpenMenu(null) }}
+                      active={playMode === 'lq'}
+                      disabled={lqStatus !== 'done'}
+                      tone="accent"
+                    >
+                      <span className="flex flex-col items-start gap-0.5">
+                        <span className="font-medium lowercase">lq</span>
+                        <span className="text-[10px] text-white/48">
+                          {lqStatus === 'done' ? 'Low-quality local file' : lqStatus === 'downloading' ? 'Downloading…' : 'Download failed'}
+                        </span>
+                      </span>
+                      {playMode === 'lq' ? <span className="text-[10px] font-medium uppercase tracking-[0.12em] text-zinc-300">Live</span>
+                        : lqStatus === 'done' ? <span className="text-[10px] font-medium uppercase tracking-[0.12em] text-zinc-300">Ready</span>
+                        : null}
+                    </PlayerMenuItem>
+                  )}
                 </div>
               </div>
 
@@ -3391,7 +3837,7 @@ export default function Player({
               {subtitles.length > 0 && (
                 <div>
                   <div className="mb-2 px-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-white/45">Subtitles</div>
-                  <div className="flex flex-col gap-1">
+                  <div className="flex max-h-[min(40vh,16rem)] flex-col gap-1 overflow-y-auto">
                     <PlayerMenuItem
                       onClick={() => {
                         handleCaptionLanguageSelect(null)
@@ -3457,7 +3903,7 @@ export default function Player({
                       href={`https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="flex w-full items-center rounded-[12px] border border-transparent px-3 py-2 text-left text-[12px] text-white/78 transition-colors hover:border-white/10 hover:bg-white/6 hover:text-white"
+                      className="flex w-full items-center justify-start rounded-card border border-transparent px-3 py-2 text-left text-[12px] text-white/78 transition-colors hover:border-white/10 hover:bg-white/6 hover:text-white"
                       onClick={() => setOpenMenu(null)}
                     >
                       <span className="flex items-center gap-2 font-medium">
@@ -3477,7 +3923,7 @@ export default function Player({
                           author: videoInfoState.artist || videoInfoState.uploader,
                           author_id: videoInfoState.uploader_id,
                         }}
-                        buttonClassName="!w-full !justify-center !rounded-[12px] !border-white/14 !bg-black/35 !px-3 !py-2.5 !text-[12px] !text-white/88 hover:!border-accent/35"
+                        buttonClassName="!w-full !justify-center !rounded-card !border-white/14 !bg-black/35 !px-3 !py-2.5 !text-[12px] !text-white/88 hover:!border-accent/35"
                       />
                     </div>
                     {(showMusicShell || musicVideo) ? (
@@ -3498,16 +3944,16 @@ export default function Player({
                 </div>
               ) : null}
 
-              {watchExternalLinks && (watchExternalLinks.bandcampUrl || watchExternalLinks.patreonUrl) ? (
+              {watchExternalLinks && (watchExternalLinks.bandcampUrl || watchExternalLinks.patreonUrl || watchExternalLinks.otherLinks?.length) ? (
                 <div>
-                  <div className="mb-2 px-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-white/45">Creator links</div>
+                  <div className="mb-2 px-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-white/45">Links</div>
                   <div className="flex flex-col gap-1">
                     {watchExternalLinks.bandcampUrl ? (
                       <a
                         href={watchExternalLinks.bandcampUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="flex w-full items-start justify-between rounded-[12px] border border-transparent px-3 py-2 text-left text-[12px] text-white/78 transition-colors hover:border-white/10 hover:bg-white/6 hover:text-white"
+                        className="flex w-full items-start justify-between rounded-card border border-transparent px-3 py-2 text-left text-[12px] text-white/78 transition-colors hover:border-white/10 hover:bg-white/6 hover:text-white"
                         onClick={() => setOpenMenu(null)}
                       >
                         <span className="flex flex-col items-start gap-0.5">
@@ -3521,7 +3967,7 @@ export default function Player({
                         href={watchExternalLinks.patreonUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="flex w-full items-start justify-between rounded-[12px] border border-transparent px-3 py-2.5 text-left text-[12px] text-white/78 transition-colors hover:border-white/10 hover:bg-white/6 hover:text-white"
+                        className="flex w-full items-start justify-between rounded-card border border-transparent px-3 py-2.5 text-left text-[12px] text-white/78 transition-colors hover:border-white/10 hover:bg-white/6 hover:text-white"
                         onClick={() => setOpenMenu(null)}
                       >
                         <span className="flex flex-col items-start gap-0.5">
@@ -3530,6 +3976,21 @@ export default function Player({
                         </span>
                       </a>
                     ) : null}
+                    {watchExternalLinks.otherLinks?.map((lnk) => (
+                      <a
+                        key={lnk.url}
+                        href={lnk.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex w-full items-start justify-between rounded-card border border-transparent px-3 py-2 text-left text-[12px] text-white/78 transition-colors hover:border-white/10 hover:bg-white/6 hover:text-white"
+                        onClick={() => setOpenMenu(null)}
+                      >
+                        <span className="flex min-w-0 flex-col items-start gap-0.5">
+                          <span className="max-w-[11rem] truncate font-medium">{lnk.label || lnk.url}</span>
+                          <span className="max-w-[11rem] truncate text-[10px] text-white/48">{lnk.url.replace(/^https?:\/\//, '')}</span>
+                        </span>
+                      </a>
+                    ))}
                   </div>
                 </div>
               ) : null}
@@ -3582,10 +4043,10 @@ export default function Player({
         <div
           data-controls=""
           data-controls-menu=""
-          className="flex w-[min(22rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-[26px] border border-white/12 bg-[rgba(4,9,18,0.96)] shadow-[0_28px_80px_rgba(0,0,0,0.58)] backdrop-blur-xl"
+          className="flex w-[min(22rem,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-sheet border border-white/12 bg-[rgba(4,9,18,0.96)] shadow-[0_28px_80px_rgba(0,0,0,0.58)] backdrop-blur-xl"
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
+          <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-4 py-3">
             <p className="text-[13px] font-semibold text-white/88">Subtitles</p>
             <button
               type="button"
@@ -3595,7 +4056,7 @@ export default function Player({
               Close
             </button>
           </div>
-          <div className="flex flex-col gap-1 px-3 py-3">
+          <div className="flex max-h-[min(60vh,22rem)] flex-col gap-1 overflow-y-auto px-3 py-3">
             <PlayerMenuItem
               onClick={() => { handleCaptionLanguageSelect(null); setOpenMenu(null) }}
               active={activeSubLabel == null}
@@ -3620,10 +4081,10 @@ export default function Player({
     : null
 
   const immersiveMusicLyricsPortal = showMusicShell && lyricsOpen && spotifyLyricsModalInner && portalHost && !musicNowPlayingOpen
-    && !(hideVideoForMusic && !mini && !isFullscreen)
+    && !(hideVideoForMusic && !mini && !effectiveFullscreen)
     ? createPortal(
       <div
-        className="fixed left-0 right-0 top-0 z-[371] flex flex-col sm:flex-row"
+        className={`fixed left-0 right-0 z-[371] flex flex-col sm:flex-row ${isFullscreen ? 'top-0' : 'top-[calc(3.5rem+1px)]'}`}
         style={{ bottom: lyricsDockBottomInsetPx }}
       >
         <button
@@ -3653,10 +4114,10 @@ export default function Player({
         <div
           data-controls=""
           data-controls-menu=""
-          className="mb-0 flex max-h-[min(78dvh,32rem)] w-full max-w-md flex-col overflow-visible rounded-t-[22px] border border-white/12 bg-[rgba(6,11,22,0.98)] shadow-[0_-20px_70px_rgba(0,0,0,0.55)] sm:mb-[84px] sm:max-h-[min(82dvh,34rem)] sm:rounded-[20px]"
+          className="mb-0 flex max-h-[min(78dvh,32rem)] w-full max-w-md flex-col overflow-visible rounded-t-sheet border border-white/12 bg-[rgba(6,11,22,0.98)] shadow-[0_-20px_70px_rgba(0,0,0,0.55)] sm:mb-[84px] sm:max-h-[min(82dvh,34rem)] sm:rounded-sheet"
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="flex shrink-0 items-start justify-between gap-3 overflow-hidden rounded-t-[22px] border-b border-white/10 px-4 py-3 sm:rounded-t-[20px]">
+          <div className="flex shrink-0 items-start justify-between gap-3 overflow-hidden rounded-t-sheet border-b border-white/10 px-4 py-3 sm:rounded-t-sheet">
             <div className="min-w-0">
               <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-white/45">Now playing</p>
               <p className="mt-1 truncate text-[14px] font-semibold text-white">{shellTrackTitle}</p>
@@ -3823,324 +4284,6 @@ export default function Player({
     )
     : null
 
-  const youtubeExternalUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`
-  const bandcampPageUrl = (fallbackSuggestion?.bandcamp_url || '').trim()
-
-  const musicNowPlayingSheetPortal = musicNowPlayingOpen && showMusicShell && portalHost && videoInfoState
-    ? createPortal(
-      <div
-        className={`fixed inset-0 z-[400] flex items-end justify-center bg-black/72 px-2 pt-10 backdrop-blur-[2px] sm:items-center sm:px-4 ${miniMusicBar ? 'pb-[84px]' : 'pb-6 sm:pb-8'}`}
-        onClick={() => setMusicNowPlayingOpen(false)}
-        role="presentation"
-      >
-        <div
-          data-controls=""
-          data-controls-menu=""
-          className="flex max-h-[min(88dvh,calc(100dvh-6rem))] w-full max-w-md flex-col overflow-hidden rounded-[22px] border border-white/14 bg-[rgba(6,11,22,0.97)] shadow-[0_28px_90px_rgba(0,0,0,0.55)] sm:max-h-[min(90vh,40rem)] sm:max-w-lg"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className="flex items-start justify-between gap-2 border-b border-white/10 px-4 py-3">
-            <div className="min-w-0">
-              <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-white/45">Now playing</p>
-              <p className="mt-1 truncate text-[15px] font-semibold text-white">
-                {shellTrackTitle}
-              </p>
-            </div>
-            <div className="flex shrink-0 items-center gap-1">
-              {onMaximize ? (
-                <button
-                  type="button"
-                  className="rounded-full border border-white/14 px-2.5 py-1 text-[10px] font-medium text-white/75 transition-colors hover:border-white/28 hover:text-white"
-                  onClick={() => {
-                    setMusicNowPlayingOpen(false)
-                    onMaximize()
-                  }}
-                >
-                  Video
-                </button>
-              ) : null}
-              <button
-                type="button"
-                className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-white/14 text-white/75 hover:text-white"
-                aria-label="Close"
-                onClick={() => setMusicNowPlayingOpen(false)}
-              >
-                <CloseIcon className="h-4 w-4" />
-              </button>
-            </div>
-          </div>
-
-          <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4 pt-3">
-            <div className="flex flex-col items-center gap-4 sm:flex-row sm:items-start">
-              {displayCover ? (
-                <div className="h-40 w-40 shrink-0 overflow-hidden rounded-[14px] border border-white/12 shadow-lg sm:h-44 sm:w-44">
-                  <img src={displayCover} alt="" className="h-full w-full object-cover" />
-                </div>
-              ) : (
-                <div className="flex h-40 w-40 shrink-0 items-center justify-center rounded-[14px] border border-white/12 bg-black/40 text-5xl text-white/35 sm:h-44 sm:w-44">
-                  ♪
-                </div>
-              )}
-              <div className="w-full min-w-0 flex-1">
-                <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
-                  <VideoOrganizerButton
-                    iconOnly
-                    panelPlacement="below"
-                    video={{
-                      video_id: videoId,
-                      title: videoInfoState.track || videoInfoState.title,
-                      thumbnail: displayCover || videoInfoState.thumbnail,
-                      duration: videoInfoState.duration,
-                      author: videoInfoState.artist || videoInfoState.uploader,
-                      author_id: videoInfoState.uploader_id,
-                    }}
-                    buttonClassName="!border-white/18 !bg-black/30 !text-white/85 hover:!border-accent/40"
-                  />
-                  <button
-                    type="button"
-                    title={listenLaterFlash ? 'Saved to Listen Later' : 'Listen Later'}
-                    aria-label={listenLaterFlash ? 'Saved to Listen Later' : 'Add to Listen Later playlist'}
-                    className={listenLaterFlash ? `${PLAYER_SHELF_ROUND_BTN_SUCCESS} !border-emerald-500/35 !bg-emerald-500/14` : `${PLAYER_SHELF_ROUND_BTN} !border-white/18 !bg-black/30`}
-                    onClick={() => void addListenLaterFromSheet()}
-                  >
-                    <ListenLaterHeadphonesIcon className="h-[18px] w-[18px]" />
-                  </button>
-                  <button
-                    type="button"
-                    title="Add"
-                    aria-label="Add"
-                    className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/18 bg-black/25 text-white/80 transition-colors hover:border-accent/35 hover:text-white"
-                    onClick={() => {
-                      setMusicNowPlayingOpen(false)
-                      setTagAssignOpen(true)
-                    }}
-                  >
-                    <PlusCircleIcon className="h-[18px] w-[18px]" />
-                  </button>
-                  {canMarkMusicVideoMetadata ? (
-                    <button
-                      type="button"
-                      title="Mark as music video"
-                      aria-label="Mark as music video"
-                      disabled={overrideBusy}
-                      className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-amber-400/35 bg-amber-500/10 text-amber-100 transition-colors hover:border-amber-300/55 disabled:opacity-45"
-                      onClick={() => void handleMarkMusicVideo()}
-                    >
-                      <FilmStripIcon className="h-[18px] w-[18px]" />
-                    </button>
-                  ) : null}
-                  {bandcampPageUrl ? (
-                    <a
-                      href={bandcampPageUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      title="Bandcamp"
-                      aria-label="Open on Bandcamp"
-                      className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/18 bg-black/25 text-[#629aa0] transition-colors hover:border-[#629aa0]/50"
-                    >
-                      <BandcampIcon className="h-[18px] w-[18px]" />
-                    </a>
-                  ) : null}
-                  <a
-                    href={youtubeExternalUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    title="Open on YouTube"
-                    aria-label="Open on YouTube"
-                    className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/18 bg-black/25 text-red-400/95 transition-colors hover:border-red-400/55"
-                  >
-                    <YoutubeExternalIcon className="h-[18px] w-[18px]" />
-                  </a>
-                </div>
-                <div className="mt-3 flex flex-wrap items-center gap-2 text-[12px] text-white/72">
-                  {videoInfoState.artist ? (
-                    <button
-                      type="button"
-                      className="truncate border-0 bg-transparent p-0 text-left font-medium text-white/85 hover:underline"
-                      onClick={() => navigate(musicArtistPath(videoInfoState.artist!))}
-                    >
-                      {videoInfoState.artist}
-                    </button>
-                  ) : null}
-                  {videoInfoState.album ? (
-                    <>
-                      <span className="text-white/35">·</span>
-                      <button
-                        type="button"
-                        className="truncate border-0 bg-transparent p-0 text-left text-white/72 hover:underline"
-                        onClick={() => {
-                          const path = musicAlbumLookupPath(videoInfoState.album!, videoInfoState.artist)
-                          if (path) navigate(path)
-                        }}
-                      >
-                        {videoInfoState.album}
-                      </button>
-                    </>
-                  ) : null}
-                </div>
-                <div className="mt-3">
-                  <RatingControl
-                    rating={sheetRating}
-                    loading={sheetRatingLoading}
-                    onChange={(v) => void handleSheetRating(v)}
-                    title={sheetRating != null ? `Rated ${sheetRating}/10` : 'Rate'}
-                    size="sm"
-                    className="justify-start"
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="mt-5 px-0.5">
-              <input
-                type="range"
-                className="seek-bar"
-                min={0}
-                max={duration || 1}
-                step={1}
-                value={displayTime}
-                onPointerDown={beginScrubbing}
-                onPointerUp={endScrubbing}
-                onPointerCancel={endScrubbing}
-                onBlur={endScrubbing}
-                onInput={(e) => {
-                  const t = parseFloat((e.target as HTMLInputElement).value)
-                  setDisplayTime(t)
-                  displayTimeRef.current = t
-                }}
-                onChange={(e) => doSeek(parseFloat((e.target as HTMLInputElement).value))}
-                style={{ '--progress': `${progressPct}%` } as React.CSSProperties}
-              />
-              <div className="mt-3 flex flex-wrap items-center justify-center gap-3 text-white/90">
-                <button
-                  type="button"
-                  className="bg-transparent px-2 py-1 text-[18px] leading-none text-white/80 hover:text-white disabled:opacity-35"
-                  onClick={handlePrevTrack}
-                  disabled={!canUsePrevTrack}
-                  title={hasPrevTrack ? 'Previous' : 'Restart'}
-                >
-                  ⏮
-                </button>
-                <button
-                  type="button"
-                  className="bg-transparent px-3 py-1 text-[22px] leading-none text-white hover:text-accent"
-                  onClick={togglePlay}
-                  title={paused ? 'Play' : 'Pause'}
-                >
-                  {paused ? '▶' : '⏸'}
-                </button>
-                <button
-                  type="button"
-                  className="bg-transparent px-2 py-1 text-[18px] leading-none text-white/80 hover:text-white disabled:opacity-35"
-                  onClick={handleNextTrack}
-                  disabled={!hasNextTrack}
-                  title="Next"
-                >
-                  ⏭
-                </button>
-                <span className="ml-1 tabular-nums text-[12px] text-white/65">
-                  {fmt(displayTime)} / {fmt(duration)}
-                </span>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-white/18 bg-black/25 text-white/85 hover:text-white"
-                    onClick={toggleMute}
-                    title={soundLabel}
-                    aria-label={muted || volume === 0 ? 'Unmute' : 'Mute'}
-                  >
-                    <SpeakerIcon muted={muted} volume={volume} className="h-7 w-7 sm:h-7 sm:w-7" />
-                  </button>
-                  <input
-                    type="range"
-                    className="vol-slider h-9 w-[5.5rem] sm:w-28"
-                    min={0}
-                    max={1}
-                    step={0.05}
-                    value={muted ? 0 : volume}
-                    style={{ '--volume-progress': `${(muted ? 0 : volume) * 100}%` } as React.CSSProperties}
-                    onInput={(e) => {
-                      const v = parseFloat((e.target as HTMLInputElement).value)
-                      setVolume(v)
-                      const vel = activeVideoEl()
-                      if (vel) vel.volume = v
-                      if (v > 0 && mutedRef.current) {
-                        const vel2 = activeVideoEl()
-                        if (vel2) vel2.muted = false
-                        setMuted(false)
-                      }
-                    }}
-                    aria-label="Volume"
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="mt-5 border-t border-white/10 pt-4">
-              <div className="mb-2 flex items-center justify-between gap-2">
-                <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-white/45">Lyrics</p>
-                {hasLyricsTranslation ? (
-                  <button
-                    type="button"
-                    className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.12em] transition-colors ${
-                      lyricsShowTranslation
-                        ? 'border-accent/45 bg-accent/15 text-accent'
-                        : 'border-white/14 text-white/65 hover:text-white'
-                    }`}
-                    onClick={() => setLyricsShowTranslation((v) => !v)}
-                  >
-                    {lyricsShowTranslation ? 'Original' : 'Translate'}
-                  </button>
-                ) : null}
-              </div>
-              <div className="max-h-[min(40dvh,16rem)] overflow-y-auto overscroll-contain rounded-[14px] border border-white/10 bg-black/25 px-3 py-3 [-webkit-overflow-scrolling:touch]">
-                {lyricsLoading ? (
-                  <p className="text-[12px] text-white/60">Loading lyrics…</p>
-                ) : lyricsError ? (
-                  <p className="text-[12px] text-white/60">{lyricsError}</p>
-                ) : lyricsState?.lines?.length ? (
-                  <div className="space-y-1.5">
-                    {lyricsState.lines.map((line, index) => {
-                      const trans = lyricsState.lines_translation?.[index]?.text
-                      const showTrans = lyricsShowTranslation && trans
-                      return (
-                        <div
-                          key={`sheet-${line.start}-${index}`}
-                          ref={(node) => {
-                            lyricLineRefs.current[index] = node
-                          }}
-                          className={`rounded-[12px] px-2.5 py-1.5 text-[13px] leading-6 transition-colors ${
-                            activeLyricIndex === index ? 'bg-white/12 text-white' : 'text-white/58'
-                          }`}
-                        >
-                          {showTrans ? trans : line.text}
-                          {lyricsShowTranslation && trans && line.text !== trans ? (
-                            <span className="mt-1 block text-[11px] leading-5 text-white/42">{line.text}</span>
-                          ) : null}
-                        </div>
-                      )
-                    })}
-                  </div>
-                ) : lyricsState?.plain_lyrics ? (
-                  <div className="space-y-2">
-                    {lyricsShowTranslation && lyricsState.plain_translation ? (
-                      <p className="whitespace-pre-wrap text-[13px] leading-6 text-white/78">{lyricsState.plain_translation}</p>
-                    ) : null}
-                    <p className={`whitespace-pre-wrap text-[13px] leading-6 ${lyricsShowTranslation && lyricsState.plain_translation ? 'text-white/45' : 'text-white/72'}`}>
-                      {lyricsState.plain_lyrics}
-                    </p>
-                  </div>
-                ) : (
-                  <p className="text-[12px] text-white/55">No synced lyrics for this track.</p>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>,
-      portalHost,
-    )
-    : null
 
   return (
     <>
@@ -4180,12 +4323,12 @@ export default function Player({
       <div
         ref={containerRef}
         className={`player-wrap relative select-none ${
-          isFullscreen ? 'h-[100dvh] w-screen overflow-hidden bg-black' : (miniMusicBar || (mini && bottomBar)) ? 'overflow-hidden' : ''
+          isFullscreen ? 'h-[100dvh] w-screen overflow-hidden bg-black' : cssFullscreen ? 'h-full w-full overflow-hidden bg-black' : (miniMusicBar || (mini && bottomBar)) ? 'overflow-hidden' : ''
         }`}
       >
         <div
           ref={viewportRef}
-          className={`relative bg-black ${isFullscreen ? 'h-full w-full overflow-hidden rounded-none' : (miniMusicBar || (mini && bottomBar)) ? 'overflow-hidden rounded-none' : mini ? 'overflow-hidden rounded-app' : 'overflow-hidden rounded-none'}`}
+          className={`relative bg-black ${effectiveFullscreen ? 'h-full w-full overflow-hidden rounded-none' : (miniMusicBar || (mini && bottomBar)) ? 'overflow-hidden rounded-none' : mini ? 'overflow-hidden rounded-panel' : embeddedWatchOverlay ? 'mx-auto w-full max-w-[min(100%,calc(68vh*16/9))] overflow-hidden rounded-none' : 'overflow-hidden rounded-none'}`}
           onMouseMove={onMouseMove}
           onMouseLeave={onMouseLeave}
           onClick={handleContainerClick}
@@ -4200,22 +4343,78 @@ export default function Player({
           }}
         >
       {/* Loading / error overlay */}
-      {(loading || upgrading || error) && !miniMusicBar && (
-        <div className={`absolute inset-0 z-[5] flex items-center justify-center ${error && fallbackSuggestion?.bandcamp_url ? 'pointer-events-auto' : 'pointer-events-none'}`}>
+      {(loading || (upgrading && !showLowQFallback) || error) && !miniMusicBar && (
+        <div className={`absolute inset-0 z-[11] flex items-center justify-center ${error && (fallbackSuggestion?.bandcamp_url || streamError) ? 'pointer-events-auto' : 'pointer-events-none'}`}>
+          {displayCover && !showMusicShell && (!error || streamError) && (
+            mini && onMaximize ? (
+              <button
+                type="button"
+                aria-label="Expand player"
+                className="pointer-events-auto absolute inset-0 h-full w-full border-0 bg-transparent p-0"
+                onClick={onMaximize}
+              >
+                <img src={displayCover} alt="" className="h-full w-full object-contain" />
+              </button>
+            ) : (
+              <img src={displayCover} alt="" className="absolute inset-0 h-full w-full object-contain" />
+            )
+          )}
           {!error ? (
-            <div
-              className="w-10 h-10 rounded-full border-2 border-white/20 border-t-accent"
-              style={{ animation: 'player-spinner 0.9s linear infinite' }}
-            />
+            <>
+              <div
+                className="w-10 h-10 rounded-full border-2 border-white/20 border-t-accent"
+                style={{ animation: 'player-spinner 0.9s linear infinite' }}
+              />
+              {loadingLog.length > 0 && (
+                <div className={`absolute left-3 right-3 flex flex-col items-start gap-[2px] pointer-events-none select-none ${mini ? 'bottom-[8%]' : 'bottom-20'}`}>
+                  {loadingLog.slice(-10).map((line, i, arr) => {
+                    const isLast = i === arr.length - 1
+                    return (
+                      <span
+                        key={i}
+                        className={`rounded px-2 py-[2px] text-[10px] font-mono leading-snug backdrop-blur-sm transition-opacity ${
+                          isLast
+                            ? 'bg-black/65 text-white/90 font-semibold'
+                            : i >= arr.length - 3
+                            ? 'bg-black/40 text-white/45'
+                            : 'bg-black/25 text-white/25'
+                        }`}
+                      >
+                        {isLast ? '▶ ' : '✓ '}{line}
+                      </span>
+                    )
+                  })}
+                </div>
+              )}
+            </>
           ) : (
-            <div className="pointer-events-auto flex flex-col items-center gap-3 text-center px-6">
-              <p className="text-[#ff8888] text-[12px]">{error}</p>
+            <div className={`pointer-events-auto flex flex-col items-center gap-3 text-center px-6 py-5 rounded-xl max-w-sm w-full ${streamError ? 'bg-black/70' : ''}`}>
+              {streamError?.bot_detected && (
+                <svg xmlns="http://www.w3.org/2000/svg" className="w-6 h-6 text-warning shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>
+                </svg>
+              )}
+              <p className="text-danger text-[12px] whitespace-pre-line leading-relaxed">{error}</p>
+              {loadingLog.length > 0 && (
+                <div className="w-full flex flex-col items-start gap-[2px] mt-1 border-t border-white/10 pt-2">
+                  {loadingLog.slice(-10).map((line, i, arr) => (
+                    <span
+                      key={i}
+                      className={`text-left text-[10px] font-mono leading-snug ${
+                        i === arr.length - 1 ? 'text-white/60' : 'text-white/30'
+                      }`}
+                    >
+                      {i === arr.length - 1 ? '✕ ' : '✓ '}{line}
+                    </span>
+                  ))}
+                </div>
+              )}
               {fallbackSuggestion?.bandcamp_url ? (
                 <a
                   href={fallbackSuggestion.bandcamp_url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="rounded-full border border-white/16 bg-black/55 px-3 py-1.5 text-[11px] font-medium text-white transition-colors hover:border-accent/35 hover:text-accent"
+                  className="rounded-full border border-white/16 bg-black/55 px-3 py-1.5 text-[11px] font-medium text-white transition-colors hover:border-white/28 hover:text-accent"
                 >
                   Open Bandcamp fallback
                 </a>
@@ -4225,6 +4424,11 @@ export default function Player({
         </div>
       )}
 
+      {upgrading && showLowQFallback && !miniMusicBar && (
+        <div className="absolute top-2 right-2 z-[6] rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-medium text-white/80 pointer-events-none select-none">
+          Upgrading to HD…
+        </div>
+      )}
       {showMusicShell && !miniMusicBar && (
         <>
           <div className="absolute inset-0 z-[1] bg-[rgb(6,12,24)]" />
@@ -4269,7 +4473,7 @@ export default function Player({
         <div
           data-controls=""
           className={`absolute inset-x-2.5 top-2.5 z-[7] flex items-start justify-between gap-1 transition-opacity duration-200 sm:inset-x-3 sm:top-3 ${controlsVisible ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0'}`}
-          style={isFullscreen ? { top: fullscreenSafeTop } : undefined}
+          style={effectiveFullscreen ? { top: fullscreenSafeTop } : undefined}
           onPointerDown={() => {
             if (compactControlLayout) bumpControlsVisibility(MOBILE_CONTROL_HIDE_MS)
           }}
@@ -4294,7 +4498,7 @@ export default function Player({
               </CornerActionButton>
             ) : null}
             {videoInfoState && !compactControlLayout ? (
-              !mini && !musicVideo && (!showMusicShell || forcedMusicChrome) ? (
+              !mini && !musicVideo ? (
                 <button
                   type="button"
                   className={`rounded-full border px-2 py-1 text-[10px] font-medium uppercase tracking-[0.18em] transition-colors sm:text-[11px] ${
@@ -4315,19 +4519,24 @@ export default function Player({
                 >
                   {showMusicShell ? 'Music' : 'Video'}
                 </button>
-              ) : (
-                <span className={`rounded-full border px-2 py-1 text-[10px] font-medium uppercase tracking-[0.18em] sm:text-[11px] ${
-                  showMusicShell
-                    ? 'border-emerald-300/30 bg-emerald-500/15 text-emerald-200'
-                    : musicVideo
-                      ? 'border-amber-300/30 bg-amber-500/15 text-amber-200'
-                      : 'border-white/20 bg-black/45 text-white/80'
-                }`}>
-                  {showMusicShell ? 'Music' : musicVideo ? 'Music Video' : 'Video'}
-                </span>
-              )
+              ) : musicVideo ? (
+                <button
+                  type="button"
+                  className="rounded-full border border-amber-300/30 bg-amber-500/15 px-2 py-1 text-[10px] font-medium uppercase tracking-[0.18em] text-amber-200 transition-colors hover:border-amber-300/60 hover:bg-amber-500/25 sm:text-[11px]"
+                  title="Video type options"
+                  aria-label="Video type options"
+                  onClick={() => toggleMenu('videoType')}
+                >
+                  Music Video
+                </button>
+              ) : null
             ) : null}
           </div>
+          {effectiveFullscreen && !mini && shellTrackTitle ? (
+            <span className="min-w-0 flex-1 self-center truncate px-1 text-sm font-semibold text-white/90 drop-shadow">
+              {shellTrackTitle}
+            </span>
+          ) : null}
           <div className="flex items-start gap-1">
             {!mini && showMusicShell ? (
               <CornerActionButton
@@ -4393,12 +4602,12 @@ export default function Player({
             {!mini &&
             !compactControlLayout &&
             watchExternalLinks &&
-            (watchExternalLinks.bandcampUrl || watchExternalLinks.patreonUrl) ? (
+            (watchExternalLinks.bandcampUrl || watchExternalLinks.patreonUrl || watchExternalLinks.otherLinks?.length) ? (
               <div className="relative flex flex-col items-end">
                 <CornerActionButton
                   large
-                  title="Bandcamp & Patreon (from video description)"
-                  ariaLabel="Creator links from description and scraper"
+                  title="Links from the video description"
+                  ariaLabel="Links from the video description"
                   onClick={() => toggleMenu('watchLinks')}
                   active={openMenu === 'watchLinks'}
                 >
@@ -4407,7 +4616,7 @@ export default function Player({
                 {openMenu === 'watchLinks' ? (
                   <PlayerMenu placement="below" className="w-[14rem]">
                     <div className="mb-2 px-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-white/45">
-                      Creator links
+                      Links
                     </div>
                     <div className="flex flex-col gap-1">
                       {watchExternalLinks.bandcampUrl ? (
@@ -4415,7 +4624,7 @@ export default function Player({
                           href={watchExternalLinks.bandcampUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="flex w-full items-start justify-between rounded-[12px] border border-transparent px-3 py-2 text-left text-[12px] text-white/78 transition-colors hover:border-white/10 hover:bg-white/6 hover:text-white"
+                          className="flex w-full items-start justify-between rounded-card border border-transparent px-3 py-2 text-left text-[12px] text-white/78 transition-colors hover:border-white/10 hover:bg-white/6 hover:text-white"
                           onClick={() => setOpenMenu(null)}
                         >
                           <span className="flex flex-col items-start gap-0.5">
@@ -4429,7 +4638,7 @@ export default function Player({
                           href={watchExternalLinks.patreonUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="flex w-full items-start justify-between rounded-[12px] border border-transparent px-3 py-2.5 text-left text-[12px] text-white/78 transition-colors hover:border-white/10 hover:bg-white/6 hover:text-white"
+                          className="flex w-full items-start justify-between rounded-card border border-transparent px-3 py-2.5 text-left text-[12px] text-white/78 transition-colors hover:border-white/10 hover:bg-white/6 hover:text-white"
                           onClick={() => setOpenMenu(null)}
                         >
                           <span className="flex flex-col items-start gap-0.5">
@@ -4438,6 +4647,21 @@ export default function Player({
                           </span>
                         </a>
                       ) : null}
+                      {watchExternalLinks.otherLinks?.map((lnk) => (
+                        <a
+                          key={lnk.url}
+                          href={lnk.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex w-full items-start justify-between rounded-card border border-transparent px-3 py-2 text-left text-[12px] text-white/78 transition-colors hover:border-white/10 hover:bg-white/6 hover:text-white"
+                          onClick={() => setOpenMenu(null)}
+                        >
+                          <span className="flex min-w-0 flex-col items-start gap-0.5">
+                            <span className="max-w-[11rem] truncate font-medium">{lnk.label || lnk.url}</span>
+                            <span className="max-w-[11rem] truncate text-[10px] text-white/48">{lnk.url.replace(/^https?:\/\//, '')}</span>
+                          </span>
+                        </a>
+                      ))}
                     </div>
                   </PlayerMenu>
                 ) : null}
@@ -4464,10 +4688,10 @@ export default function Player({
         className={`relative bg-black ${
           hideVideoForMusic
             ? 'hidden'
-            : isFullscreen
+            : effectiveFullscreen
               ? 'h-full w-full max-h-full max-w-full'
               : embeddedWatchOverlay && !mini
-                ? 'aspect-video w-full max-h-[min(52vh,720px)] shrink-0'
+                ? 'aspect-video w-full shrink-0'
                 : 'aspect-video w-full'
         }`}
       >
@@ -4484,6 +4708,7 @@ export default function Player({
           onLoadedMetadata={onLoadedMetadata}
           onProgress={onProgress}
           onCanPlay={onCanPlay}
+          onWaiting={onMainVideoWaiting}
           onPlay={() => setPaused(false)}
           onPause={() => setPaused(true)}
           playsInline
@@ -4502,10 +4727,20 @@ export default function Player({
           onLoadedMetadata={onLoadedMetadata}
           onProgress={onProgress}
           onCanPlay={onCanPlay}
+          onWaiting={onMainVideoWaiting}
           onPlay={() => setPaused(false)}
           onPause={() => setPaused(true)}
           playsInline
           autoPlay
+        />
+        {/* Low-quality concurrent stream: storyboard previews + buffering fallback. z-[2] keeps it below all UI overlays. */}
+        <video
+          ref={lowQRef}
+          className={`absolute inset-0 block h-full w-full bg-black object-contain object-center z-[2] transition-opacity duration-150 ${
+            showLowQFallback ? 'opacity-100' : 'opacity-0 pointer-events-none'
+          }`}
+          playsInline
+          muted
         />
         {showVideoStageControls ? (
           <>
@@ -4529,13 +4764,31 @@ export default function Player({
               className={`absolute inset-0 z-[4] grid grid-cols-5 ${
                 controlsVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
               } transition-opacity duration-200`}
+              onClick={(e) => {
+                e.stopPropagation()
+                // Mobile / touch: tapping the picture only toggles the chrome (controls +
+                // scrubber), it never plays/pauses. Use the center button for play/pause.
+                if (compactControlLayout) {
+                  if (controlsVisible) {
+                    setShowControls(false)
+                    clearHideTimer()
+                  } else {
+                    bumpControlsVisibility(MOBILE_CONTROL_HIDE_MS)
+                  }
+                  return
+                }
+                togglePlay()
+                bumpControlsVisibility(DESKTOP_CONTROL_HIDE_MS)
+              }}
             >
-              <button
-                type="button"
-                className="flex h-full min-h-0 w-full touch-manipulation items-stretch justify-center border-0 bg-transparent p-0 hover:bg-white/[0.06] active:bg-white/10"
-                aria-label="Seek backward; multiple taps seek more"
-                onClick={(e) => handleVideoSideSeekClick('left', e)}
-              />
+              {IS_MOBILE_UA ? (
+                <button
+                  type="button"
+                  className="flex h-full min-h-0 w-full touch-manipulation items-stretch justify-center border-0 bg-transparent p-0 active:bg-white/10"
+                  aria-label="Seek backward; multiple taps seek more"
+                  onClick={(e) => handleVideoSideSeekClick('left', e)}
+                />
+              ) : <div />}
               <div className="flex min-h-0 items-center justify-center px-0.5">
                 {queuedCurrent ? (
                   <button
@@ -4558,7 +4811,7 @@ export default function Player({
               <div className="flex min-h-0 items-center justify-center px-0.5">
                 <button
                   type="button"
-                  className="touch-manipulation flex h-[clamp(2.35rem,14vmin,3.5rem)] w-[clamp(2.35rem,14vmin,3.5rem)] shrink-0 items-center justify-center rounded-full border border-white/25 bg-black/50 text-[clamp(1.05rem,5.5vmin,1.35rem)] leading-none text-white shadow-[0_10px_32px_rgba(0,0,0,0.5)] backdrop-blur-sm transition-colors hover:border-accent/45 hover:text-accent"
+                  className="relative touch-manipulation flex h-[clamp(2.35rem,14vmin,3.5rem)] w-[clamp(2.35rem,14vmin,3.5rem)] shrink-0 items-center justify-center rounded-full bg-black/50 text-[clamp(1.05rem,5.5vmin,1.35rem)] leading-none text-white shadow-[0_10px_32px_rgba(0,0,0,0.5)] backdrop-blur-sm transition-colors hover:text-accent"
                   onClick={(e) => {
                     e.stopPropagation()
                     bumpControlsVisibility(compactControlLayout ? MOBILE_CONTROL_HIDE_MS : DESKTOP_CONTROL_HIDE_MS)
@@ -4566,7 +4819,30 @@ export default function Player({
                   }}
                   title={paused ? 'Play' : 'Pause'}
                 >
-                  {paused ? '▶' : '⏸'}
+                  <svg
+                    className="pointer-events-none absolute inset-0 h-full w-full"
+                    viewBox="0 0 100 100"
+                    fill="none"
+                    aria-hidden
+                  >
+                    {/* Outer ring: lowQ buffer — replaces border-white/20 */}
+                    <circle cx="50" cy="50" r="47" stroke="white" strokeOpacity="0.18" strokeWidth="3" />
+                    <circle cx="50" cy="50" r="47" stroke="white" strokeOpacity="0.82" strokeWidth="3" strokeLinecap="round"
+                      strokeDasharray={`${2 * Math.PI * 47}`}
+                      strokeDashoffset={`${2 * Math.PI * 47 * (1 - lowQBufferPct)}`}
+                      transform="rotate(-90 50 50)"
+                      style={{ transition: 'stroke-dashoffset 0.5s ease' }}
+                    />
+                    {/* Inner ring: main quality buffer */}
+                    <circle cx="50" cy="50" r="40" stroke="var(--color-accent)" strokeOpacity="0.2" strokeWidth="3" />
+                    <circle cx="50" cy="50" r="40" stroke="var(--color-accent)" strokeOpacity="0.85" strokeWidth="3" strokeLinecap="round"
+                      strokeDasharray={`${2 * Math.PI * 40}`}
+                      strokeDashoffset={`${2 * Math.PI * 40 * (1 - mainBufferPct)}`}
+                      transform="rotate(-90 50 50)"
+                      style={{ transition: 'stroke-dashoffset 0.5s ease' }}
+                    />
+                  </svg>
+                  <PlayPauseIcon paused={paused} className="h-[1.2em] w-[1.2em]" playClassName="ml-[0.05em] h-[1.2em] w-[1.2em]" />
                 </button>
               </div>
               <div className="flex min-h-0 items-center justify-center px-0.5">
@@ -4588,12 +4864,14 @@ export default function Player({
                   <span className="min-w-[clamp(1.75rem,9vmin,2.5rem)]" aria-hidden />
                 )}
               </div>
-              <button
-                type="button"
-                className="flex h-full min-h-0 w-full touch-manipulation items-stretch justify-center border-0 bg-transparent p-0 hover:bg-white/[0.06] active:bg-white/10"
-                aria-label="Seek forward; multiple taps seek more"
-                onClick={(e) => handleVideoSideSeekClick('right', e)}
-              />
+              {IS_MOBILE_UA ? (
+                <button
+                  type="button"
+                  className="flex h-full min-h-0 w-full touch-manipulation items-stretch justify-center border-0 bg-transparent p-0 active:bg-white/10"
+                  aria-label="Seek forward; multiple taps seek more"
+                  onClick={(e) => handleVideoSideSeekClick('right', e)}
+                />
+              ) : <div />}
             </div>
             {/* Full-size scrubber on the video for normal videos; music videos use the bottom stack only (see below).
                 Mobile / touch-fullscreen: scrubber lives in the bottom chrome (`compactSeekStripInControlsRef`) so it does not stack under the button row. */}
@@ -4626,24 +4904,39 @@ export default function Player({
                     clearHideTimer()
                   }
                 }}
+                previewVideoRef={lowQRef}
                 onSeekCommit={doSeek}
+                chapters={watchTimestamps ?? undefined}
                 onTrackPointerDown={() => {
                   if (compactControlLayout) bumpControlsVisibility(MOBILE_CONTROL_HIDE_MS)
                 }}
+                bufferedPct={mainBufferPct}
               />
               </div>
             </div>
             ) : null}
           </>
         ) : null}
+        {activeCueHtml && !hideVideoForMusic ? (
+          <div
+            className="pointer-events-none absolute inset-x-0 z-[20] flex justify-center px-3"
+            style={{ bottom: controlsVisible ? '5rem' : '1rem', transition: 'bottom 0.2s ease-in-out' }}
+          >
+            <span
+              className="max-w-[92%] rounded-sm bg-black/80 px-2 py-0.5 text-center text-white shadow"
+              style={{ fontSize: 'clamp(16px, 2.8vmin, 22px)', lineHeight: '1.4' }}
+              dangerouslySetInnerHTML={{ __html: activeCueHtml }}
+            />
+          </div>
+        ) : null}
       </div>
-      {/* Music “now playing” stage when video is hidden (full player). */}
-      {hideVideoForMusic && !mini && !isFullscreen && showMusicShell ? (
+      {/* Music "now playing" stage when video is hidden (full player). */}
+      {hideVideoForMusic && !mini && !effectiveFullscreen && showMusicShell ? (
         <div className="relative z-[2] flex w-full flex-col" style={{ minHeight: 'min(58vh, 38rem)' }}>
           {/* Art area */}
           <div className="relative flex min-h-0 flex-1 items-center justify-center px-6 py-6">
             <div
-              className="relative overflow-hidden rounded-[20px] shadow-[0_24px_72px_rgba(0,0,0,0.72)]"
+              className="relative overflow-hidden rounded-sheet shadow-[0_24px_72px_rgba(0,0,0,0.72)]"
               style={{ height: 'min(44vh, 24rem)', width: 'min(44vh, 24rem)' }}
             >
               {displayCover ? (
@@ -4708,7 +5001,7 @@ export default function Player({
                         onClick={toggleShuffle}
                         className={`inline-flex h-10 w-10 items-center justify-center rounded-full transition-colors ${
                           shuffleMode
-                            ? 'bg-[#1db954]/18 text-[#1ed760]'
+                            ? 'bg-music/15 text-music'
                             : 'text-white/70 hover:bg-white/10 hover:text-white'
                         }`}
                         title={shuffleMode ? 'Shuffle on' : 'Shuffle off'}
@@ -4728,7 +5021,7 @@ export default function Player({
                     <button
                       type="button"
                       onClick={togglePlay}
-                      className="flex h-11 w-11 items-center justify-center rounded-full border border-[#1db954]/40 bg-[#1db954] text-black shadow-[0_10px_24px_rgba(29,185,84,0.35)] transition-transform hover:scale-105 hover:bg-[#22d163] active:scale-95"
+                      className="flex h-11 w-11 items-center justify-center rounded-full bg-music text-on-accent shadow-[0_10px_24px_rgba(0,0,0,0.35)] transition-transform hover:scale-105 hover:bg-music-hover active:scale-95"
                       title={paused ? 'Play' : 'Pause'}
                       aria-label={paused ? 'Play' : 'Pause'}
                     >
@@ -4754,7 +5047,7 @@ export default function Player({
                         className={`inline-flex h-10 w-10 items-center justify-center rounded-full transition-colors ${
                           repeatMode === 'off'
                             ? 'text-white/50 hover:bg-white/10 hover:text-white'
-                            : 'bg-[#1db954]/18 text-[#1ed760]'
+                            : 'bg-music/15 text-music'
                         }`}
                         title={repeatMode === 'off' ? 'Repeat off' : repeatMode === 'all' ? 'Repeat queue' : 'Repeat one'}
                       >
@@ -4817,7 +5110,7 @@ export default function Player({
             </div>
           </div>
         </div>
-      ) : hideVideoForMusic && !mini && !isFullscreen ? (
+      ) : hideVideoForMusic && !mini && !effectiveFullscreen ? (
         <div
           className={`pointer-events-none relative aspect-video w-full bg-black ${
             embeddedWatchOverlay ? 'max-h-[min(52vh,720px)] shrink-0' : ''
@@ -4833,7 +5126,11 @@ export default function Player({
             className="bg-black/60 rounded-full w-20 h-20 flex items-center justify-center shadow-xl"
             style={{ animation: 'player-pulse 0.7s ease-out forwards' }}
           >
-            <span className="text-white text-4xl leading-none select-none">{playPulseIcon}</span>
+            <PlayPauseIcon
+              paused={playPulseIcon === 'play'}
+              className="h-10 w-10"
+              playClassName="ml-1 h-10 w-10"
+            />
           </div>
         </div>
       )}
@@ -4896,7 +5193,8 @@ export default function Player({
                   clearHideTimer()
                 }
               }}
-              onSeekCommit={doSeek}
+              previewVideoRef={lowQRef}
+                onSeekCommit={doSeek}
               onTrackPointerDown={() => {
                 if (compactControlLayout) bumpControlsVisibility(MOBILE_CONTROL_HIDE_MS)
               }}
@@ -4908,7 +5206,7 @@ export default function Player({
           data-controls=""
           ref={controlsRef}
           className={`w-full transition-opacity duration-300 ${
-            showMusicShell && hideVideoForMusic && !mini && !isFullscreen ? 'hidden' :
+            showMusicShell && hideVideoForMusic && !mini && !effectiveFullscreen ? 'hidden' :
             (miniMusicBar || (mini && bottomBar))
               ? 'relative border-t border-white/[0.07] bg-black px-1.5 pb-0.5 pt-1 sm:px-2 sm:pt-1.5'
               : compactSeekStripInControlsRef
@@ -4918,7 +5216,7 @@ export default function Player({
                   : `${musicVideo && !mini && showVideoStageControls ? 'border-t-0' : 'border-t border-white/10'} bg-black/55 backdrop-blur-sm px-2 pt-1.5 sm:px-2.5 sm:pt-2`
           } ${controlsVisible ? 'pointer-events-none opacity-100' : 'pointer-events-none opacity-0'}`}
           style={{
-            paddingBottom: isFullscreen
+            paddingBottom: effectiveFullscreen
               ? fullscreenSafeBottom
               : compactSeekStripInControlsRef
                 ? `max(0.25rem, env(safe-area-inset-bottom, 0px))`
@@ -5027,7 +5325,7 @@ export default function Player({
                             className="text-[11px] leading-tight text-white/45"
                             onClick={(e) => {
                               e.stopPropagation()
-                              navigate(musicArtistPath(artistName))
+                              window.location.href = musicArtistPath(artistName)
                             }}
                           />
                         ) : (
@@ -5066,7 +5364,7 @@ export default function Player({
                 </button>
                 <button
                   type="button"
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-accent text-white shadow-none transition-all duration-150 hover:scale-[1.03] hover:bg-accent-hover active:scale-[0.98]"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent shadow-none transition-all duration-150 hover:scale-[1.03] hover:bg-accent-hover active:scale-[0.98]"
                   onClick={togglePlay}
                   title={paused ? 'Play' : 'Pause'}
                   aria-label={paused ? 'Play' : 'Pause'}
@@ -5094,7 +5392,7 @@ export default function Player({
                 <button
                   type="button"
                   className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-md border-0 bg-transparent p-0 transition-colors disabled:opacity-35 ${
-                    repeatMode === 'off' ? 'text-white/45 hover:text-white' : 'text-[#1ed760] hover:text-[#1ed760]'
+                    repeatMode === 'off' ? 'text-white/45 hover:text-white' : 'text-music hover:text-music'
                   }`}
                   title={
                     repeatMode === 'off' ? 'Repeat off' : repeatMode === 'all' ? 'Repeat queue' : 'Repeat one'
@@ -5196,7 +5494,9 @@ export default function Player({
                     setDisplayTime(t)
                     displayTimeRef.current = t
                   }}
-                  onSeekCommit={doSeek}
+                  previewVideoRef={lowQRef}
+                onSeekCommit={doSeek}
+                chapters={watchTimestamps ?? undefined}
                   onTrackPointerDown={() => {
                     if (compactControlLayout) bumpControlsVisibility(MOBILE_CONTROL_HIDE_MS)
                   }}
@@ -5228,7 +5528,7 @@ export default function Player({
                   <button
                     key={`${marker.start}-${marker.index}-${marker.title}`}
                     type="button"
-                    className={`flex min-w-[8.5rem] max-w-[13rem] shrink-0 items-center gap-2 rounded-[14px] border px-2.5 py-2 text-left transition-colors ${
+                    className={`flex min-w-[8.5rem] max-w-[13rem] shrink-0 items-center justify-start gap-2 rounded-panel border px-2.5 py-2 text-left transition-colors ${
                       active
                         ? 'border-accent/45 bg-accent/14 text-white'
                         : passed
@@ -5280,7 +5580,9 @@ export default function Player({
                       clearHideTimer()
                     }
                   }}
-                  onSeekCommit={doSeek}
+                  previewVideoRef={lowQRef}
+                onSeekCommit={doSeek}
+                chapters={watchTimestamps ?? undefined}
                   onTrackPointerDown={() => {
                     if (compactControlLayout) bumpControlsVisibility(MOBILE_CONTROL_HIDE_MS)
                   }}
@@ -5307,33 +5609,33 @@ export default function Player({
               <div className="flex items-center justify-center gap-1.5">
                 {queuedCurrent ? (
                   <button
-                    className="shrink-0 bg-transparent border-none px-1 py-1 text-[15px] leading-none text-white/80 hover:text-white disabled:opacity-35 sm:text-base"
+                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border-none bg-transparent text-white/80 transition-colors duration-150 hover:bg-white/10 hover:text-white disabled:opacity-35"
                     onClick={handlePrevTrack}
                     title={hasPrevTrack ? 'Previous track' : 'Restart track'}
                     disabled={!canUsePrevTrack}
                   >
-                    ⏮
+                    <MiniTransportIcon direction="prev" />
                   </button>
                 ) : null}
 
                 <button
-                  className="shrink-0 bg-transparent border-none px-1.5 py-1 text-[17px] leading-none text-white hover:text-accent sm:text-lg"
+                  className="inline-flex h-9 min-w-9 shrink-0 items-center justify-center rounded-md border-none bg-transparent text-white transition-colors duration-150 hover:bg-white/10 hover:text-accent"
                   onClick={togglePlay}
                   title={paused ? 'Play' : 'Pause'}
                 >
-                  {paused ? '▶' : '⏸'}
+                  <PlayPauseIcon paused={paused} className="h-[17px] w-[17px]" playClassName="ml-0.5 h-[17px] w-[17px]" />
                 </button>
 
                 {compactControlLayout ? renderInlineVolumeCluster() : null}
 
                 {queuedCurrent ? (
                   <button
-                    className="shrink-0 bg-transparent border-none px-1 py-1 text-[15px] leading-none text-white/80 hover:text-white disabled:opacity-35 sm:text-base"
+                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border-none bg-transparent text-white/80 transition-colors duration-150 hover:bg-white/10 hover:text-white disabled:opacity-35"
                     onClick={handleNextTrack}
                     title="Next track"
                     disabled={!hasNextTrack}
                   >
-                    ⏭
+                    <MiniTransportIcon direction="next" />
                   </button>
                 ) : null}
               </div>
@@ -5370,8 +5672,11 @@ export default function Player({
                   setDisplayTime(t)
                   displayTimeRef.current = t
                 }}
+                previewVideoRef={lowQRef}
                 onSeekCommit={doSeek}
+                chapters={watchTimestamps ?? undefined}
                 onTrackPointerDown={() => bumpControlsVisibility(DESKTOP_CONTROL_HIDE_MS)}
+                bufferedPct={mainBufferPct}
               />
             </div>
           ) : null}
@@ -5402,49 +5707,52 @@ export default function Player({
                     clearHideTimer()
                   }
                 }}
+                previewVideoRef={lowQRef}
                 onSeekCommit={doSeek}
+                chapters={watchTimestamps ?? undefined}
                 onTrackPointerDown={() => {
                   if (compactControlLayout) bumpControlsVisibility(MOBILE_CONTROL_HIDE_MS)
                 }}
+                bufferedPct={mainBufferPct}
               />
             </div>
           ) : null}
         <div className="flex w-full items-center pointer-events-none">
         <div
           data-controls-interactive=""
-          className="flex min-w-0 flex-1 flex-nowrap items-center gap-0 overflow-x-auto overflow-y-visible overscroll-x-contain pointer-events-auto [scrollbar-width:thin]"
+          className="flex min-w-0 flex-1 flex-nowrap items-center gap-1 overflow-x-auto overflow-y-visible overscroll-x-contain pointer-events-auto [scrollbar-width:thin]"
         >
           {!showVideoStageControls ? (
             <>
               {queuedCurrent ? (
                 <button
-                  className="shrink-0 bg-transparent border-none px-1 py-1 text-[15px] leading-none text-white/80 hover:text-white disabled:opacity-35 sm:text-base"
+                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border-none bg-transparent text-white/80 transition-colors duration-150 hover:bg-white/10 hover:text-white disabled:opacity-35"
                   onClick={handlePrevTrack}
                   title={hasPrevTrack ? 'Previous track' : 'Restart track'}
                   disabled={!canUsePrevTrack}
                 >
-                  ⏮
+                  <MiniTransportIcon direction="prev" />
                 </button>
               ) : null}
 
               <button
-                className="shrink-0 bg-transparent border-none px-1.5 py-1 text-[17px] leading-none text-white hover:text-accent sm:text-lg"
+                className="inline-flex h-9 min-w-9 shrink-0 items-center justify-center rounded-md border-none bg-transparent text-white transition-colors duration-150 hover:bg-white/10 hover:text-accent"
                 onClick={togglePlay}
                 title={paused ? 'Play' : 'Pause'}
               >
-                {paused ? '▶' : '⏸'}
+                <PlayPauseIcon paused={paused} className="h-[17px] w-[17px]" playClassName="ml-0.5 h-[17px] w-[17px]" />
               </button>
 
               {compactControlLayout && !mini ? renderInlineVolumeCluster() : null}
 
               {queuedCurrent ? (
                 <button
-                  className="shrink-0 bg-transparent border-none px-1 py-1 text-[15px] leading-none text-white/80 hover:text-white disabled:opacity-35 sm:text-base"
+                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border-none bg-transparent text-white/80 transition-colors duration-150 hover:bg-white/10 hover:text-white disabled:opacity-35"
                   onClick={handleNextTrack}
                   title="Next track"
                   disabled={!hasNextTrack}
                 >
-                  ⏭
+                  <MiniTransportIcon direction="next" />
                 </button>
               ) : null}
 
@@ -5457,11 +5765,11 @@ export default function Player({
           {compactControlLayout && !mini && showVideoStageControls ? (
             <div className="flex shrink-0 items-center gap-0">
               <button
-                className="shrink-0 bg-transparent border-none px-2 py-1 text-[17px] leading-none text-white hover:text-accent sm:text-lg"
+                className="inline-flex h-9 min-w-9 shrink-0 items-center justify-center rounded-md border-none bg-transparent text-white transition-colors duration-150 hover:bg-white/10 hover:text-accent"
                 onClick={togglePlay}
                 title={paused ? 'Play' : 'Pause'}
               >
-                {paused ? '▶' : '⏸'}
+                <PlayPauseIcon paused={paused} className="h-[17px] w-[17px]" playClassName="ml-0.5 h-[17px] w-[17px]" />
               </button>
               {renderInlineVolumeCluster()}
               <span className="shrink-0 whitespace-nowrap pl-1 text-[11px] tabular-nums text-white/75 sm:text-xs">
@@ -5473,11 +5781,11 @@ export default function Player({
           {!compactControlLayout ? (
             <div className="flex shrink-0 items-center gap-0">
               <button
-                className="shrink-0 bg-transparent border-none px-2 py-1 text-[17px] leading-none text-white hover:text-accent sm:text-lg"
+                className="inline-flex h-9 min-w-9 shrink-0 items-center justify-center rounded-md border-none bg-transparent text-white transition-colors duration-150 hover:bg-white/10 hover:text-accent"
                 onClick={togglePlay}
                 title={paused ? 'Play' : 'Pause'}
               >
-                {paused ? '▶' : '⏸'}
+                <PlayPauseIcon paused={paused} className="h-[17px] w-[17px]" playClassName="ml-0.5 h-[17px] w-[17px]" />
               </button>
               {renderInlineVolumeCluster()}
               {showVideoStageControls ? (
@@ -5526,14 +5834,14 @@ export default function Player({
                 <SettingsIcon />
               </PlayerControlButton>
               <PlayerControlButton
-                title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+                title={effectiveFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
                 ariaLabel="Fullscreen"
                 onClick={toggleFullscreen}
-                active={isFullscreen}
+                active={effectiveFullscreen}
                 variant="bare"
                 className="min-w-8 px-1"
               >
-                <FullscreenIcon active={isFullscreen} />
+                <FullscreenIcon active={effectiveFullscreen} />
               </PlayerControlButton>
             </div>
           ) : null}
@@ -5543,14 +5851,14 @@ export default function Player({
           !showVideoStageControls &&
           !(showMusicShell && hideVideoForMusic && !musicVideo) ? (
             <PlayerControlButton
-              title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+              title={effectiveFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
               ariaLabel="Fullscreen"
               onClick={toggleFullscreen}
-              active={isFullscreen}
+              active={effectiveFullscreen}
               variant="bare"
               className="min-w-8 px-1"
             >
-              <FullscreenIcon active={isFullscreen} />
+              <FullscreenIcon active={effectiveFullscreen} />
             </PlayerControlButton>
           ) : null}
 
@@ -5627,16 +5935,16 @@ export default function Player({
                     <span className="text-[10px] font-semibold uppercase tracking-[0.16em]">CC</span>
                   </PlayerControlButton>
                   {openMenu === 'captions' ? (
-                    <PlayerMenu className="w-[13rem]">
-                      <div className="mb-2 px-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-white/45">Captions</div>
-                      <div className="flex flex-col gap-1">
+                    <PlayerMenu className="flex max-h-[min(60vh,22rem)] w-[13rem] flex-col overflow-hidden">
+                      <div className="mb-2 shrink-0 px-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-white/45">Captions</div>
+                      <div className="flex flex-col gap-1 overflow-y-auto">
                         <PlayerMenuItem
                           onClick={() => { handleCaptionLanguageSelect(null); setOpenMenu(null) }}
                           active={activeSubLabel == null}
                         >
                           <span className="font-medium">Off</span>
                         </PlayerMenuItem>
-                        {subtitles.map((s) => (
+                        {filterSubtitlesForDesktop(subtitles, activeSubLabel).map((s) => (
                           <PlayerMenuItem
                             key={s.label}
                             onClick={() => { handleCaptionLanguageSelect(s.label); setOpenMenu(null) }}
@@ -5749,14 +6057,14 @@ export default function Player({
                 ) : null}
               </div>
               <PlayerControlButton
-                title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+                title={effectiveFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
                 ariaLabel="Fullscreen"
                 onClick={toggleFullscreen}
-                active={isFullscreen}
+                active={effectiveFullscreen}
                 variant="bare"
                 className="min-w-8 px-1"
               >
-                <FullscreenIcon active={isFullscreen} />
+                <FullscreenIcon active={effectiveFullscreen} />
               </PlayerControlButton>
             </div>
           )}
@@ -5769,6 +6077,37 @@ export default function Player({
         </div>
         </div>
         </div>
+        {!mini && typeof window !== 'undefined' && window.localStorage.getItem('ytfront_debug_hud') === '1' && (
+          <div className="w-full px-2 py-1 font-mono text-[10px] text-text/70 bg-bg-2 border-t border-border">
+            <div className="mb-1 flex gap-3">
+              <div className="flex flex-1 flex-col gap-0.5">
+                <span className="text-text/50">lowQ {Math.round(lowQBufferPct * 100)}%</span>
+                <div className="h-1 w-full rounded-full bg-white/10">
+                  <div className="h-full rounded-full bg-white/55 transition-[width]" style={{ width: `${lowQBufferPct * 100}%` }} />
+                </div>
+              </div>
+              <div className="flex flex-1 flex-col gap-0.5">
+                <span className="text-accent/80">main {Math.round(mainBufferPct * 100)}%</span>
+                <div className="h-1 w-full rounded-full bg-accent/20">
+                  <div className="h-full rounded-full bg-accent/65 transition-[width]" style={{ width: `${mainBufferPct * 100}%` }} />
+                </div>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-x-3 gap-y-0 leading-snug">
+              <span>mode={playMode}</span>
+              <span>muxStart={fmt(muxStartRef.current)}</span>
+              <span>display={fmt(displayTime)}</span>
+              <span>elT={slot0Ref.current ? fmt(slot0Ref.current.currentTime) : '--'}</span>
+              <span>lqT={lowQRef.current ? fmt(lowQRef.current.currentTime) : '--'}</span>
+              <span>lqDur={lowQRef.current ? (isFinite(lowQRef.current.duration) ? fmt(lowQRef.current.duration) : lowQRef.current.duration?.toFixed(0) ?? '--') : '--'}</span>
+              <span>lqRS={lowQRef.current?.readyState ?? '--'}</span>
+              <span>lqSrc={lowQSrcRef.current ? 'yes' : 'no'}</span>
+              <span>fallback={showLowQFallback ? 'YES' : 'no'}</span>
+              <span>ytdlp={ytdlpReady ? 'ready' : 'no'}</span>
+              <span>upgrade={upgrading ? 'YES' : 'no'}</span>
+            </div>
+          </div>
+        )}
       </div>
     </>
   )

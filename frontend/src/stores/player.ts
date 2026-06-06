@@ -43,6 +43,13 @@ interface PlaybackSnapshot extends PlayerInfo {
 export interface WatchExternalLinksState {
   bandcampUrl?: string
   patreonUrl?: string
+  otherLinks?: { label: string; url: string }[]
+}
+
+/** A single timestamp/chapter entry parsed from the video description. */
+export interface WatchTimestampEntry {
+  time: number
+  label: string
 }
 
 interface PlayerState {
@@ -70,6 +77,10 @@ interface PlayerState {
   watchPageActionsHost: HTMLElement | null
   /** Creator links for the current watch video (Bandcamp / Patreon). */
   watchExternalLinks: WatchExternalLinksState | null
+  /** Chapter timestamps parsed from the video description. */
+  watchTimestamps: WatchTimestampEntry[] | null
+  /** CSS-based fullscreen (navbar stays visible). */
+  cssFullscreen: boolean
 
   activatePlayer: (id: string, info?: PlayerInfo) => void
   syncPlayback: (id: string, snapshot: PlaybackSnapshot) => void
@@ -78,6 +89,8 @@ interface PlayerState {
   setMusicNowPlayingOpen: (value: boolean) => void
   setWatchPageActionsHost: (el: HTMLElement | null) => void
   setWatchExternalLinks: (links: WatchExternalLinksState | null) => void
+  setWatchTimestamps: (ts: WatchTimestampEntry[] | null) => void
+  setCssFullscreen: (v: boolean) => void
   deactivatePlayer: () => void
 }
 
@@ -97,13 +110,17 @@ export const usePlayerStore = create<PlayerState>((set) => ({
   preferClientNowPlaying: false,
   preferFullWatchOverride: false,
   preferMusicChrome: readPreferMusicChrome(),
+  cssFullscreen: false,
   musicNowPlayingOpen: false,
   watchPageActionsHost: null,
   watchExternalLinks: null,
+  watchTimestamps: null,
 
   setWatchPageActionsHost: (el) => set({ watchPageActionsHost: el }),
 
   setWatchExternalLinks: (links) => set({ watchExternalLinks: links }),
+
+  setWatchTimestamps: (ts) => set({ watchTimestamps: ts }),
 
   activatePlayer: (id, info = {}) => set((state) => {
     const sameVideo = state.videoId === id
@@ -139,6 +156,7 @@ export const usePlayerStore = create<PlayerState>((set) => ({
       preferFullWatchOverride: sameVideo ? state.preferFullWatchOverride : false,
       musicNowPlayingOpen: sameVideo ? state.musicNowPlayingOpen : false,
       watchExternalLinks: sameVideo ? state.watchExternalLinks : null,
+      watchTimestamps: sameVideo ? state.watchTimestamps : null,
     }
   }),
 
@@ -184,6 +202,8 @@ export const usePlayerStore = create<PlayerState>((set) => ({
     }
   }),
 
+  setCssFullscreen: (v) => set({ cssFullscreen: v }),
+
   deactivatePlayer: () => set({
     videoId: null,
     title: '',
@@ -202,5 +222,6 @@ export const usePlayerStore = create<PlayerState>((set) => ({
     musicNowPlayingOpen: false,
     watchPageActionsHost: null,
     watchExternalLinks: null,
+    watchTimestamps: null,
   }),
 }))

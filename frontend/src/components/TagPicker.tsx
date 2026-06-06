@@ -154,7 +154,7 @@ export default function TagPicker({ tags, onChange, contextCategoryId, contextVi
                 {tag.name}
                 <button
                   onClick={() => removeTag(tag.id)}
-                  className="ml-0.5 text-[10px] opacity-70 hover:opacity-100"
+                  className="ghost ml-0.5 text-[10px] opacity-70 hover:opacity-100"
                 >✕</button>
               </span>
             )
@@ -199,7 +199,7 @@ export default function TagPicker({ tags, onChange, contextCategoryId, contextVi
             {query.trim() && !filtered.find(s => s.name.toLowerCase() === query.trim().toLowerCase()) && (
               <button
                 onClick={createAndAdd}
-                className="w-full text-left px-3 py-1.5 hover:bg-bg-3 text-[12px] text-accent border-t border-border"
+                className="w-full justify-start text-left px-3 py-1.5 hover:bg-bg-3 text-[12px] text-accent border-t border-border"
               >
                 Create "{query.trim()}"
               </button>

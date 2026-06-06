@@ -4,9 +4,9 @@ import { api, catApi } from '../lib/api'
 import { filterVideoModeCategoryTree, filterVideoModePlaylists, filterVideoModeTags, isMusicLabeledName } from '../lib/modeContentFilter'
 import { useCategoryPanel } from '../stores/categoryPanel'
 import CategoryPicker from './CategoryPicker'
-import type { CategoryRef, CategoryTreeNode, TagInfo } from '../types'
+import type { CategoryRef, CategoryTreeNode, TagInfo, Playlist } from '../types'
 
-type LibraryTab = 'categories' | 'tags'
+type LibraryTab = 'categories' | 'tags' | 'playlists'
 type CreateMode = 'category' | 'playlist' | null
 type SortMode = 'name' | 'count'
 
@@ -101,13 +101,13 @@ function ActionBar() {
     <div className="border-t border-border/80 bg-bg-2 px-3 py-2">
       <div className="mb-2 flex items-center justify-between gap-2">
         <p className="truncate text-[11px] text-text-2">{selected.path}</p>
-        <button type="button" onClick={() => selectCategory(null)} className="text-[11px] text-text-2 hover:text-text">×</button>
+        <button type="button" onClick={() => selectCategory(null)} className="ghost text-[11px] text-text-2 hover:text-text">×</button>
       </div>
       <div className="flex gap-2">
         <button
           type="button"
           onClick={toggleFilter}
-          className={`flex-1 rounded-full border px-2 py-1 text-[11px] ${filterActive ? 'border-accent bg-accent text-white' : 'border-border text-text-2 hover:text-text'}`}
+          className={`flex-1 rounded-full border px-2 py-1 text-[11px] ${filterActive ? 'border-accent bg-accent text-on-accent' : 'border-border text-text-2 hover:text-text'}`}
         >
           {filterActive ? 'Filter on' : 'Filter'}
         </button>
@@ -189,43 +189,43 @@ function ContentsPanel({ catId, catPath, onClose }: { catId: number; catPath: st
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
         {tab === 'videos' && videos.map((video) => (
-          <div key={video.video_id} className="group mb-1 flex items-center gap-2 rounded-[10px] px-2 py-1 hover:bg-bg-3">
-            {video.thumbnail ? <img src={video.thumbnail} className="h-8 w-14 rounded object-cover" /> : <div className="h-8 w-14 rounded bg-bg-3" />}
+          <div key={video.video_id} className="group mb-1 flex items-center gap-2 rounded-card px-2 py-1 hover:bg-bg-3">
+            {video.thumbnail ? <img src={video.thumbnail} className="h-8 w-14 rounded object-cover" loading="lazy" /> : <div className="h-8 w-14 rounded bg-bg-3" />}
             <span className="flex-1 truncate cursor-pointer text-[11px] hover:text-accent" onClick={() => navigate(`/watch?v=${video.video_id}`)}>{video.title || video.video_id}</span>
             {movingId === video.video_id ? (
               <div className="flex items-center gap-1">
                 <CategoryPicker value={moveTarget} onChange={setMoveTarget} placeholder="Move…" />
                 <button type="button" onClick={() => void moveVideo(video.video_id)} className="text-[10px] text-accent">✓</button>
-                <button type="button" onClick={() => setMovingId(null)} className="text-[10px] text-text-2">✕</button>
+                <button type="button" onClick={() => setMovingId(null)} className="ghost text-[10px] text-text-2">✕</button>
               </div>
             ) : (
               <div className="hidden items-center gap-1 group-hover:flex">
-                <button type="button" onClick={() => { setMovingId(video.video_id); setMoveTarget(null) }} className="text-[10px] text-text-2 hover:text-accent">→</button>
-                <button type="button" onClick={() => void removeVideo(video.video_id)} className="text-[10px] text-text-2 hover:text-red-400">✕</button>
+                <button type="button" onClick={() => { setMovingId(video.video_id); setMoveTarget(null) }} className="ghost text-[10px] text-text-2 hover:text-accent">→</button>
+                <button type="button" onClick={() => void removeVideo(video.video_id)} className="ghost text-[10px] text-text-2 hover:text-red-400">✕</button>
               </div>
             )}
           </div>
         ))}
         {tab === 'channels' && channels.map((channel) => (
-          <div key={channel.channel_id} className="group mb-1 flex items-center gap-2 rounded-[10px] px-2 py-1 hover:bg-bg-3">
-            {channel.thumbnail ? <img src={channel.thumbnail} className="h-6 w-6 rounded-full object-cover" /> : <div className="h-6 w-6 rounded-full bg-bg-3" />}
+          <div key={channel.channel_id} className="group mb-1 flex items-center gap-2 rounded-card px-2 py-1 hover:bg-bg-3">
+            {channel.thumbnail ? <img src={channel.thumbnail} className="h-6 w-6 rounded-full object-cover" loading="lazy" /> : <div className="h-6 w-6 rounded-full bg-bg-3" />}
             <span className="flex-1 truncate cursor-pointer text-[11px] hover:text-accent" onClick={() => navigate(`/channel/${channel.channel_id}`)}>{channel.channel_name || channel.channel_id}</span>
             {movingId === channel.channel_id ? (
               <div className="flex items-center gap-1">
                 <CategoryPicker value={moveTarget} onChange={setMoveTarget} placeholder="Move…" />
                 <button type="button" onClick={() => void moveChannel(channel.channel_id)} className="text-[10px] text-accent">✓</button>
-                <button type="button" onClick={() => setMovingId(null)} className="text-[10px] text-text-2">✕</button>
+                <button type="button" onClick={() => setMovingId(null)} className="ghost text-[10px] text-text-2">✕</button>
               </div>
             ) : (
               <div className="hidden items-center gap-1 group-hover:flex">
-                <button type="button" onClick={() => { setMovingId(channel.channel_id); setMoveTarget(null) }} className="text-[10px] text-text-2 hover:text-accent">→</button>
-                <button type="button" onClick={() => void removeChannel(channel.channel_id)} className="text-[10px] text-text-2 hover:text-red-400">✕</button>
+                <button type="button" onClick={() => { setMovingId(channel.channel_id); setMoveTarget(null) }} className="ghost text-[10px] text-text-2 hover:text-accent">→</button>
+                <button type="button" onClick={() => void removeChannel(channel.channel_id)} className="ghost text-[10px] text-text-2 hover:text-red-400">✕</button>
               </div>
             )}
           </div>
         ))}
         {tab === 'playlists' && playlists.map((playlist) => (
-          <div key={playlist.id} className="mb-1 flex items-center gap-2 rounded-[10px] px-2 py-1 hover:bg-bg-3">
+          <div key={playlist.id} className="mb-1 flex items-center gap-2 rounded-card px-2 py-1 hover:bg-bg-3">
             <span className="flex-1 truncate text-[11px]">{playlist.title || `Playlist #${playlist.id}`}</span>
             <span className="text-[10px] text-accent">{playlist.overlap_count}/{playlist.total_count}</span>
           </div>
@@ -241,6 +241,7 @@ export default function CategorySidebar() {
   const [tab, setTab] = useState<LibraryTab>('categories')
   const [tree, setTree] = useState<CategoryTreeNode[]>([])
   const [tags, setTags] = useState<TagInfo[]>([])
+  const [libPlaylists, setLibPlaylists] = useState<Playlist[]>([])
   const [query, setQuery] = useState('')
   const [createMode, setCreateMode] = useState<CreateMode>(null)
   const [createName, setCreateName] = useState('')
@@ -259,6 +260,7 @@ export default function CategorySidebar() {
       setExpanded((prev) => (prev.size ? prev : new Set(filtered.map((node) => node.id))))
     }).catch(() => {})
     catApi.allTags(300).then((items) => setTags(filterVideoModeTags(items))).catch(() => {})
+    api.localPlaylists().then((items) => setLibPlaylists(filterVideoModePlaylists(items))).catch(() => {})
   }, [])
 
   useEffect(() => {
@@ -297,6 +299,12 @@ export default function CategorySidebar() {
     return [...base].sort((a, b) => sortMode === 'name' ? a.name.localeCompare(b.name) : (b.video_count ?? 0) - (a.video_count ?? 0))
   }, [tags, query, sortMode])
 
+  const filteredPlaylists = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    const base = q ? libPlaylists.filter((p) => p.title.toLowerCase().includes(q)) : libPlaylists
+    return [...base].sort((a, b) => sortMode === 'name' ? a.title.localeCompare(b.title) : b.video_count - a.video_count)
+  }, [libPlaylists, query, sortMode])
+
   if (!sidebarOpen) return null
 
   async function runCreate() {
@@ -329,7 +337,8 @@ export default function CategorySidebar() {
 
   return (
     <>
-      <aside className="sticky top-[62px] flex h-[calc(100vh-62px)] w-[280px] shrink-0 flex-col overflow-hidden border-r border-border/80 bg-[rgba(8,12,22,0.97)]">
+      <div className="fixed inset-0 z-[600] bg-black/60 backdrop-blur-sm fade-in md:hidden" onClick={() => setSidebarOpen(false)} />
+      <aside className="fixed inset-y-0 left-0 z-[601] flex w-[280px] shrink-0 flex-col overflow-hidden border-r border-border/80 bg-bg-2 backdrop-blur-xl drawer-in md:sticky md:top-[62px] md:h-[calc(100vh-62px)] md:inset-y-[unset] md:left-[unset] md:z-auto">
         <div className="border-b border-border/80 px-3 pb-2 pt-3">
           <div className="mb-2 flex items-center gap-2">
             <h2 className="flex-1 text-[22px] font-semibold text-text">Your Library</h2>
@@ -337,22 +346,23 @@ export default function CategorySidebar() {
             <div className="relative" ref={menuRef}>
               <button type="button" onClick={() => setMenuOpen((prev) => !prev)} className="flex h-8 w-8 items-center justify-center rounded-full bg-bg-3 text-[18px] text-text-2 hover:text-text">+</button>
               {menuOpen ? (
-                <div className="absolute right-0 top-9 z-[210] w-44 rounded-[10px] border border-border/80 bg-bg-2 py-1 shadow-lg">
+                <div className="absolute right-0 top-9 z-[210] w-44 rounded-card border border-border/80 bg-bg-2 py-1 shadow-lg">
                   <button type="button" onClick={() => { setMenuOpen(false); setCreateMode('category'); setCreateName('') }} className="block w-full px-3 py-2 text-left text-[12px] hover:bg-bg-3">Create category/folder</button>
                   <button type="button" onClick={() => { setMenuOpen(false); setCreateMode('playlist'); setCreateName('') }} className="block w-full px-3 py-2 text-left text-[12px] hover:bg-bg-3">Create playlist</button>
                 </div>
               ) : null}
             </div>
-            <button type="button" onClick={() => setSidebarOpen(false)} className="flex h-8 w-8 items-center justify-center rounded-full text-[18px] text-text-2 hover:text-text">×</button>
+            <button type="button" onClick={() => setSidebarOpen(false)} className="ghost flex h-8 w-8 items-center justify-center rounded-full text-[18px] text-text-2 hover:text-text">×</button>
           </div>
 
           <div className="mb-2 flex gap-2">
-            <button type="button" onClick={() => setTab('categories')} className={`rounded-full border-none px-3 py-1 text-[12px] ${tab === 'categories' ? 'bg-accent text-white' : 'bg-bg-3 text-text-2 hover:text-text'}`}>Categories</button>
-            <button type="button" onClick={() => setTab('tags')} className={`rounded-full border-none px-3 py-1 text-[12px] ${tab === 'tags' ? 'bg-accent text-white' : 'bg-bg-3 text-text-2 hover:text-text'}`}>Tags</button>
+            <button type="button" onClick={() => setTab('categories')} className={`rounded-full border-none px-3 py-1 text-[12px] ${tab === 'categories' ? 'bg-accent text-on-accent' : 'bg-bg-3 text-text-2 hover:text-text'}`}>Categories</button>
+            <button type="button" onClick={() => setTab('tags')} className={`rounded-full border-none px-3 py-1 text-[12px] ${tab === 'tags' ? 'bg-accent text-on-accent' : 'bg-bg-3 text-text-2 hover:text-text'}`}>Tags</button>
+            <button type="button" onClick={() => setTab('playlists')} className={`rounded-full border-none px-3 py-1 text-[12px] ${tab === 'playlists' ? 'bg-accent text-on-accent' : 'bg-bg-3 text-text-2 hover:text-text'}`}>Playlists</button>
           </div>
 
-          <div className="rounded-[10px] border border-border/70 bg-bg-2/70 px-2">
-            <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={tab === 'categories' ? 'Search categories' : 'Search tags'} className="w-full border-none bg-transparent py-1.5 text-[12px] shadow-none focus:ring-0" />
+          <div className="rounded-card border border-border/70 bg-bg-2/70 px-2">
+            <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={tab === 'categories' ? 'Search categories' : tab === 'tags' ? 'Search tags' : 'Search playlists'} className="w-full border-none bg-transparent py-1.5 text-[12px] shadow-none focus:ring-0" />
           </div>
         </div>
 
@@ -360,7 +370,7 @@ export default function CategorySidebar() {
           <div className="border-b border-border/80 px-3 py-2">
             <div className="flex items-center gap-2">
               <input autoFocus value={createName} onChange={(event) => setCreateName(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void runCreate(); if (event.key === 'Escape') { setCreateMode(null); setCreateName('') } }} placeholder={createMode === 'category' ? 'Category/folder name' : 'Playlist name'} className="flex-1 rounded border border-border bg-bg-2 px-2 py-1 text-[12px]" />
-              <button type="button" onClick={() => void runCreate()} className="rounded-full bg-accent px-3 py-1 text-[11px] text-white">Create</button>
+              <button type="button" onClick={() => void runCreate()} className="rounded-full bg-accent px-3 py-1 text-[11px] text-on-accent">Create</button>
               <button type="button" onClick={() => { setCreateMode(null); setCreateName('') }} className="rounded-full border border-border px-2 py-1 text-[11px] text-text-2">✕</button>
             </div>
           </div>
@@ -394,7 +404,7 @@ export default function CategorySidebar() {
                         if (!dragId) return
                         void moveCategory(dragId, node.id)
                       }}
-                      className={`flex items-center gap-2 rounded-[8px] pr-2 py-2 transition-colors ${selected?.id === node.id ? 'bg-accent/15' : isExcluded(node.id) ? 'opacity-45' : 'hover:bg-bg-3'} ${dragOverId === node.id ? 'ring-1 ring-accent/70 bg-accent/10' : ''}`}
+                      className={`flex items-center gap-2 rounded-control pr-2 py-2 transition-colors ${selected?.id === node.id ? 'bg-accent/15' : isExcluded(node.id) ? 'opacity-45' : 'hover:bg-bg-3'} ${dragOverId === node.id ? 'ring-1 ring-accent/70 bg-accent/10' : ''}`}
                       style={{ paddingLeft: `${8 + node.depth * 16}px` }}
                     >
                       <button
@@ -453,11 +463,11 @@ export default function CategorySidebar() {
                   ))
                 )}
               </>
-            ) : (
+            ) : tab === 'tags' ? (
               <>
                 <div className="mb-2 flex gap-2">
                   <input value={newTag} onChange={(event) => setNewTag(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') void addTag() }} placeholder="New tag" className="flex-1 rounded border border-border bg-bg-2 px-2 py-1 text-[12px]" />
-                  <button type="button" onClick={() => void addTag()} className="rounded-full bg-accent px-3 py-1 text-[11px] text-white">Add</button>
+                  <button type="button" onClick={() => void addTag()} className="rounded-full bg-accent px-3 py-1 text-[11px] text-on-accent">Add</button>
                 </div>
                 {filteredTags.length === 0 ? (
                   <p className="px-2 py-2 text-[12px] text-text-2">No tags found.</p>
@@ -465,7 +475,7 @@ export default function CategorySidebar() {
                   buildFlatTagTree(filteredTags).map((entry) => {
                     if (entry.isVirtual) {
                       return (
-                        <div key={`virtual:${entry.name}`} className="flex items-center gap-2 rounded-[8px] pr-2 py-1.5" style={{ paddingLeft: `${8 + entry.depth * 16}px` }}>
+                        <div key={`virtual:${entry.name}`} className="flex items-center gap-2 rounded-control pr-2 py-1.5" style={{ paddingLeft: `${8 + entry.depth * 16}px` }}>
                           <div className="flex h-7 w-7 shrink-0 items-center justify-center text-text-2/50">
                             <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor">
                               <path d="M2 1a1 1 0 0 0-1 1v4.586a1 1 0 0 0 .293.707l7 7a1 1 0 0 0 1.414 0l4.586-4.586a1 1 0 0 0 0-1.414l-7-7A1 1 0 0 0 6.586 1zm4 3.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0"/>
@@ -479,7 +489,7 @@ export default function CategorySidebar() {
                     const videoCount = entry.video_count ?? 0
                     const countLine = `${videoCount} video${videoCount === 1 ? '' : 's'}`
                     return (
-                      <div key={entry.id} className="flex items-center gap-2 rounded-[8px] pr-2 py-2 hover:bg-bg-3" style={{ paddingLeft: `${8 + entry.depth * 16}px` }}>
+                      <div key={entry.id} className="flex items-center gap-2 rounded-control pr-2 py-2 hover:bg-bg-3" style={{ paddingLeft: `${8 + entry.depth * 16}px` }}>
                         <div className="flex h-7 w-7 shrink-0 items-center justify-center text-text-2">
                           <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor">
                             <path d="M2 1a1 1 0 0 0-1 1v4.586a1 1 0 0 0 .293.707l7 7a1 1 0 0 0 1.414 0l4.586-4.586a1 1 0 0 0 0-1.414l-7-7A1 1 0 0 0 6.586 1zm4 3.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0"/>
@@ -493,6 +503,33 @@ export default function CategorySidebar() {
                       </div>
                     )
                   })
+                )}
+              </>
+            ) : (
+              <>
+                {filteredPlaylists.length === 0 ? (
+                  <p className="px-2 py-2 text-[12px] text-text-2">No playlists yet — use + to create one.</p>
+                ) : (
+                  filteredPlaylists.map((pl) => (
+                    <button
+                      key={pl.id}
+                      type="button"
+                      onClick={() => { navigate(`/playlist/${pl.id}`); setSidebarOpen(false) }}
+                      className="flex w-full items-center justify-start gap-2 rounded-control px-2 py-2 text-left hover:bg-bg-3"
+                    >
+                      {pl.first_thumb ? (
+                        <img src={pl.first_thumb} alt="" className="h-9 w-16 flex-shrink-0 rounded object-cover" />
+                      ) : (
+                        <span className="flex h-9 w-16 flex-shrink-0 items-center justify-center rounded bg-bg-3 text-text-2">
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M3 6h13M3 12h13M3 18h9M17 12l5 3-5 3z"/></svg>
+                        </span>
+                      )}
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[13px] font-semibold leading-tight text-text">{pl.title}</span>
+                        <span className="mt-0.5 block truncate text-[11px] leading-tight text-text-2">{pl.video_count} video{pl.video_count === 1 ? '' : 's'}</span>
+                      </span>
+                    </button>
+                  ))
                 )}
               </>
             )}

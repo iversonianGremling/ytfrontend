@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { catApi } from '../lib/api'
 import type { CategoryRef, ItemAssignment, PlaylistVideo, TagInfo } from '../types'
@@ -15,6 +15,8 @@ interface VideoOrganizerButtonProps {
   onPanelOpen?: () => void
   /** Icon-only control (category, tags, playlist from panel). */
   iconOnly?: boolean
+  /** Optional label rendered next to the icon (e.g. an overflow-menu row). */
+  label?: ReactNode
   /**
    * `above` (default): panel opens upward — normal for triggers in page content.
    * `below`: panel opens downward — use for bottom sheets / dock menus to avoid overlapping content above.
@@ -54,6 +56,7 @@ export default function VideoOrganizerButton({
   buttonClassName = '',
   onPanelOpen,
   iconOnly = false,
+  label,
   panelPlacement = 'above',
 }: VideoOrganizerButtonProps) {
   const [open, setOpen] = useState(false)
@@ -210,13 +213,14 @@ export default function VideoOrganizerButton({
           aria-label={iconOnly ? `Organize in library: ${video.title ?? video.video_id}` : `Organize ${video.title ?? video.video_id}`}
         >
           <LibraryIcon dense={iconOnly} />
+          {label ? <span className="min-w-0 flex-1 truncate">{label}</span> : null}
         </button>
 
         {open
           ? createPortal(
               <div
                 ref={panelRef}
-                className="fixed z-[200] w-[min(320px,calc(100vw-2rem))] rounded-[22px] border border-border bg-[rgba(8,12,22,0.97)] p-3 shadow-[0_22px_48px_rgba(0,0,0,0.34)] backdrop-blur-xl"
+                className="fixed z-[200] w-[min(320px,calc(100vw-2rem))] rounded-sheet border border-border bg-bg-2/97 p-3 shadow-[0_22px_48px_rgba(0,0,0,0.34)] backdrop-blur-xl"
                 style={
                   panelStyle
                     ? { top: panelStyle.top, left: panelStyle.left, visibility: 'visible' as const, pointerEvents: 'auto' as const }

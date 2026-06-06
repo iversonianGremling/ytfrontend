@@ -9,8 +9,9 @@ interface RatingControlProps {
   className?: string
   size?: 'sm' | 'md'
   direction?: 'down' | 'up'
-  /** Icon-only trigger (no “Rating” / score text); uses a custom meter glyph. */
-  /** `stars`: compact 5-star row mapped from the 1–10 scale (opens the same 1–10 panel). */
+  /** Icon-only trigger (no “Rating” / score text); single star glyph. */
+  /** `stars`: compact 5-star row mapped from the 1–10 scale. */
+  /** `icon`/`stars` popovers use a whole 5-star picker (even 1–10 values); `default` uses the 1–10 grid. */
   variant?: 'default' | 'icon' | 'stars'
   /** Smaller trigger for dense rows (e.g. feed cards) when `variant` is `icon`. */
   compact?: boolean
@@ -30,29 +31,22 @@ function toneIconClass(value: number) {
   return 'text-emerald-300'
 }
 
-/** Custom “rating meter” glyph (rising bars); no text in the trigger. */
-function RatingMeterIcon({ className }: { className?: string }) {
+/** Material-style star, viewBox 0 0 24 24 */
+const STAR_PATH = 'M12 17.27 18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z'
+
+/** Single-star trigger glyph for icon-only rating control. */
+function RatingStarIcon({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" className={className} fill="currentColor" aria-hidden="true">
-      <rect x="3" y="14" width="3.5" height="6" rx="0.75" opacity="0.35" />
-      <rect x="8.25" y="11" width="3.5" height="9" rx="0.75" opacity="0.5" />
-      <rect x="13.5" y="7" width="3.5" height="13" rx="0.75" opacity="0.72" />
-      <rect x="18.75" y="4" width="3.5" height="16" rx="0.75" opacity="0.95" />
+      <path d={STAR_PATH} />
     </svg>
   )
 }
 
 function starSlotState(rating: number | null, index: number): 'empty' | 'half' | 'full' {
   if (rating == null) return 'empty'
-  const fullAt = 2 * (index + 1)
-  const halfAt = 2 * index + 1
-  if (rating >= fullAt) return 'full'
-  if (rating === halfAt) return 'half'
-  return 'empty'
+  return index < Math.round(rating / 2) ? 'full' : 'empty'
 }
-
-/** Material-style star, viewBox 0 0 24 24 */
-const STAR_PATH = 'M12 17.27 18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z'
 
 function RatingStarsTrigger({
   rating,
@@ -103,6 +97,75 @@ function RatingStarsTrigger({
         )
       })}
     </span>
+  )
+}
+
+/** 5-star row, whole stars (maps to even values on the 1–10 scale). */
+function RatingStarsPickerPanel({
+  rating,
+  loading,
+  clipIdPrefix,
+  onSelect,
+}: {
+  rating: number | null
+  loading: boolean
+  clipIdPrefix: string
+  onSelect: (value: number) => void
+}) {
+  const [hovered, setHovered] = useState<number | null>(null)
+  const preview = hovered ?? rating
+
+  return (
+    <div
+      className="flex items-center justify-center gap-0.5 px-1 py-1"
+      onMouseLeave={() => setHovered(null)}
+    >
+      {[0, 1, 2, 3, 4].map((i) => {
+        const fullVal = 2 * i + 2
+        const clipId = `${clipIdPrefix}-pick-${i}`
+        const state = starSlotState(preview, i)
+        return (
+          <div
+            key={i}
+            className="relative flex h-9 w-9 items-center justify-center"
+            onMouseEnter={() => setHovered(fullVal)}
+          >
+            <svg viewBox="0 0 24 24" className="pointer-events-none h-8 w-8 shrink-0 text-amber-400" aria-hidden="true">
+              <defs>
+                <clipPath id={clipId}>
+                  <rect x="0" y="0" width="12" height="24" />
+                </clipPath>
+              </defs>
+              {state === 'full' ? (
+                <path d={STAR_PATH} fill="currentColor" />
+              ) : (
+                <>
+                  <path
+                    d={STAR_PATH}
+                    className="text-text-2/35"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.2"
+                    strokeLinejoin="round"
+                  />
+                  {state === 'half' ? (
+                    <path d={STAR_PATH} fill="currentColor" stroke="none" clipPath={`url(#${clipId})`} />
+                  ) : null}
+                </>
+              )}
+            </svg>
+            <button
+              type="button"
+              disabled={loading}
+              tabIndex={-1}
+              className="absolute inset-0 cursor-pointer opacity-0"
+              aria-label={`${fullVal / 2} out of 5 stars`}
+              onClick={() => onSelect(fullVal)}
+            />
+          </div>
+        )
+      })}
+    </div>
   )
 }
 
@@ -192,7 +255,7 @@ export default function RatingControl({
     variant === 'icon'
       ? compact
         ? 'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-0 bg-transparent p-0 hover:bg-bg-3/85'
-        : 'min-h-0 border-0 bg-transparent p-2.5 hover:bg-bg-3/85'
+        : 'min-h-0 border-0 bg-transparent p-1.5 hover:bg-bg-3/85'
       : variant === 'stars'
         ? size === 'sm'
           ? 'min-h-[34px] px-2 py-1.5 text-[11px] flex-row gap-1'
@@ -214,7 +277,10 @@ export default function RatingControl({
         : rating != null
           ? toneClass(rating)
           : 'border-border bg-bg-3 text-text-2'
-  const panelClass = 'fixed z-[420] w-[min(260px,calc(100vw-2rem))] rounded-[22px] border border-border bg-[rgba(8,12,22,0.96)] p-3 shadow-[0_22px_48px_rgba(0,0,0,0.34)] backdrop-blur-xl'
+  const panelUsesStarPicker = variant === 'icon' || variant === 'stars'
+  const panelClass = `fixed z-[420] rounded-sheet border border-border bg-bg-2/96 p-3 shadow-[0_22px_48px_rgba(0,0,0,0.34)] backdrop-blur-xl ${
+    panelUsesStarPicker ? 'w-[min(300px,calc(100vw-2rem))]' : 'w-[min(260px,calc(100vw-2rem))]'
+  }`
   const panel = open && typeof document !== 'undefined'
     ? createPortal(
         <div
@@ -240,28 +306,40 @@ export default function RatingControl({
             ) : null}
           </div>
 
-          <div className="grid grid-cols-5 gap-2">
-            {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((value) => {
-              const active = rating === value
-              return (
-                <button
-                  key={value}
-                  type="button"
-                  disabled={loading}
-                  className={`justify-center rounded-[14px] border px-0 py-2 text-[12px] font-semibold ${
-                    active ? toneClass(value) : 'border-border bg-bg-3 text-text-2 hover:border-accent/35 hover:text-text'
-                  }`}
-                  onClick={() => {
-                    onChange(value)
-                    setOpen(false)
-                  }}
-                  title={value === 1 ? 'Block' : `${value}/10`}
-                >
-                  {value}
-                </button>
-              )
-            })}
-          </div>
+          {panelUsesStarPicker ? (
+            <RatingStarsPickerPanel
+              rating={rating}
+              loading={loading}
+              clipIdPrefix={`${starsClipPrefix}-panel`}
+              onSelect={(value) => {
+                onChange(value)
+                setOpen(false)
+              }}
+            />
+          ) : (
+            <div className="grid grid-cols-5 gap-2">
+              {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((value) => {
+                const active = rating === value
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    disabled={loading}
+                    className={`justify-center rounded-panel border px-0 py-2 text-[12px] font-semibold ${
+                      active ? toneClass(value) : 'border-border bg-bg-3 text-text-2 hover:border-accent/35 hover:text-text'
+                    }`}
+                    onClick={() => {
+                      onChange(value)
+                      setOpen(false)
+                    }}
+                    title={value === 1 ? 'Block' : `${value}/10`}
+                  >
+                    {value}
+                  </button>
+                )
+              })}
+            </div>
+          )}
         </div>,
         document.body,
       )
@@ -277,7 +355,7 @@ export default function RatingControl({
         aria-label={title ?? (rating != null ? `Rated ${rating} out of 10` : 'Set rating')}
       >
         {variant === 'icon' ? (
-          <RatingMeterIcon className={compact ? 'h-[14px] w-[14px]' : 'h-8 w-8 sm:h-9 sm:w-9'} />
+          <RatingStarIcon className={compact ? 'h-3.5 w-3.5' : 'h-5 w-5 sm:h-5'} />
         ) : variant === 'stars' ? (
           <RatingStarsTrigger rating={rating} size={size} clipIdPrefix={starsClipPrefix} />
         ) : (

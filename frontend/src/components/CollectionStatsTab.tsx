@@ -87,9 +87,9 @@ export default function CollectionStatsTab() {
         />
 
         {loading && !stats ? (
-          <p className="mt-4 text-[12px] text-text-2">Loading listening stats…</p>
+          <div className="spinner-sm mt-4">Loading listening stats…</div>
         ) : error && !stats ? (
-          <p className="mt-4 rounded-[18px] border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-[12px] text-rose-200">
+          <p className="mt-4 rounded-panel border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-[12px] text-rose-200">
             {error}
           </p>
         ) : !stats ? (
@@ -126,18 +126,18 @@ export default function CollectionStatsTab() {
               {stats.recent_seed ? (
                 <button
                   type="button"
-                  className="flex items-center gap-3 rounded-[20px] border border-border bg-bg-2/70 px-3 py-3 text-left transition-colors duration-200 hover:border-accent/35 hover:bg-bg-3/75"
+                  className="flex items-center gap-3 rounded-sheet border border-border bg-bg-2/70 px-3 py-3 text-left transition-colors duration-200 hover:border-accent/35 hover:bg-bg-3/75"
                   onClick={() => navigate(`/watch?v=${stats.recent_seed?.video_id}`)}
                 >
                   {stats.recent_seed.thumbnail ? (
                     <img
                       src={stats.recent_seed.thumbnail}
                       alt=""
-                      className="h-14 w-14 flex-shrink-0 rounded-[14px] object-cover"
+                      className="h-14 w-14 flex-shrink-0 rounded-panel object-cover"
                       loading="lazy"
                     />
                   ) : (
-                    <div className="flex h-14 w-14 flex-shrink-0 items-center justify-center rounded-[14px] bg-bg-3 text-2xl text-text-2">♪</div>
+                    <div className="flex h-14 w-14 flex-shrink-0 items-center justify-center rounded-panel bg-bg-3 text-2xl text-text-2">♪</div>
                   )}
                   <div className="min-w-0">
                     <p className="text-[10px] uppercase tracking-[0.16em] text-text-2">Latest seed</p>
@@ -157,20 +157,20 @@ export default function CollectionStatsTab() {
                   <button
                     key={item.video_id ? `${item.video_id}-${item.track}` : `${item.track}-${item.artist}`}
                     type="button"
-                    className="flex items-center gap-3 rounded-[18px] border border-border bg-bg-2/60 px-3 py-2.5 text-left transition-colors duration-200 hover:border-accent/35 hover:bg-bg-3/75"
+                    className="flex items-center gap-3 rounded-panel border border-border bg-bg-2/60 px-3 py-2.5 text-left transition-colors duration-200 hover:border-accent/35 hover:bg-bg-3/75"
                     onClick={() => {
                       if (item.video_id) {
                         navigate(`/watch?v=${item.video_id}`)
                       } else {
                         const q = `${item.track} ${item.artist || ''}`.trim()
-                        navigate(`/music?q=${encodeURIComponent(q)}`)
+                        window.location.href = `/music?q=${encodeURIComponent(q)}`
                       }
                     }}
                   >
                     {item.thumbnail ? (
-                      <img src={item.thumbnail} alt="" className="h-12 w-12 flex-shrink-0 rounded-[12px] object-cover" loading="lazy" />
+                      <img src={item.thumbnail} alt="" className="h-12 w-12 flex-shrink-0 rounded-card object-cover" loading="lazy" />
                     ) : (
-                      <div className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-[12px] bg-bg-3 text-xl text-text-2">♫</div>
+                      <div className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-card bg-bg-3 text-xl text-text-2">♫</div>
                     )}
                     <div className="min-w-0">
                       <p className="truncate text-[12px] font-medium text-text">{item.track}</p>
@@ -196,13 +196,13 @@ export default function CollectionStatsTab() {
                 <button
                   key={`${item.video_id}-${item.track}`}
                   type="button"
-                  className="flex items-center gap-3 rounded-[18px] border border-border bg-bg-2/60 px-3 py-2.5 text-left transition-colors duration-200 hover:border-accent/35 hover:bg-bg-3/75"
+                  className="flex items-center gap-3 rounded-panel border border-border bg-bg-2/60 px-3 py-2.5 text-left transition-colors duration-200 hover:border-accent/35 hover:bg-bg-3/75"
                   onClick={() => navigate(`/watch?v=${item.video_id}`)}
                 >
                   {item.thumbnail ? (
-                    <img src={item.thumbnail} alt="" className="h-12 w-12 flex-shrink-0 rounded-[12px] object-cover" loading="lazy" />
+                    <img src={item.thumbnail} alt="" className="h-12 w-12 flex-shrink-0 rounded-card object-cover" loading="lazy" />
                   ) : (
-                    <div className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-[12px] bg-bg-3 text-xl text-text-2">♫</div>
+                    <div className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-card bg-bg-3 text-xl text-text-2">♫</div>
                   )}
                   <div className="min-w-0">
                     <p className="truncate text-[12px] font-medium text-text">{item.track}</p>
@@ -225,8 +225,8 @@ export default function CollectionStatsTab() {
                 <button
                   key={item.artist}
                   type="button"
-                  className="rounded-[18px] border border-border bg-bg-2/60 px-3 py-2.5 text-left transition-colors duration-200 hover:border-accent/35 hover:bg-bg-3/75"
-                  onClick={() => navigate(`/music?q=${encodeURIComponent(item.artist)}`)}
+                  className="rounded-panel border border-border bg-bg-2/60 px-3 py-2.5 text-left transition-colors duration-200 hover:border-accent/35 hover:bg-bg-3/75"
+                  onClick={() => { window.location.href = `/music?q=${encodeURIComponent(item.artist)}` }}
                 >
                   <p className="truncate text-[12px] font-medium text-text">{item.artist}</p>
                   <p className="mt-0.5 text-[11px] text-text-2">{listenLabel(item.listens)} · {fmtCompactCount(item.track_count)} tracks</p>
@@ -247,13 +247,13 @@ export default function CollectionStatsTab() {
                 <button
                   key={item.album_key}
                   type="button"
-                  className="flex items-center gap-3 rounded-[18px] border border-border bg-bg-2/60 px-3 py-2.5 text-left transition-colors duration-200 hover:border-accent/35 hover:bg-bg-3/75"
-                  onClick={() => navigate(`/music?q=${encodeURIComponent([item.artist, item.title].filter(Boolean).join(' '))}`)}
+                  className="flex items-center gap-3 rounded-panel border border-border bg-bg-2/60 px-3 py-2.5 text-left transition-colors duration-200 hover:border-accent/35 hover:bg-bg-3/75"
+                  onClick={() => { window.location.href = `/music?q=${encodeURIComponent([item.artist, item.title].filter(Boolean).join(' '))}` }}
                 >
                   {item.thumbnail ? (
-                    <img src={item.thumbnail} alt="" className="h-12 w-12 flex-shrink-0 rounded-[12px] object-cover" loading="lazy" />
+                    <img src={item.thumbnail} alt="" className="h-12 w-12 flex-shrink-0 rounded-card object-cover" loading="lazy" />
                   ) : (
-                    <div className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-[12px] bg-bg-3 text-xl text-text-2">♫</div>
+                    <div className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-card bg-bg-3 text-xl text-text-2">♫</div>
                   )}
                   <div className="min-w-0">
                     <p className="truncate text-[12px] font-medium text-text">{item.title}</p>

@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime, timezone
 from typing import Any, Optional
 from xml.etree import ElementTree as ET
 
 import httpx
+
+from services.invidious_client import INVIDIOUS_URL
 
 logger = logging.getLogger(__name__)
 
@@ -85,24 +88,19 @@ def _parse_feed_xml(
     return feed_title, videos
 
 
-async def fetch_channel_videos_rss(
-    channel_id: str, default_channel_name: str
-) -> dict[str, Any] | None:
-    """
-    Returns Invidious-shaped video list plus resolved channel title and a thumbnail URL, or None on failure.
-    """
+async def _fetch_rss_xml(
+    channel_id: str, default_channel_name: str, url: str, *, params: dict | None = None
+) -> tuple[dict[str, Any] | None, BaseException | None]:
     try:
-        resp = await _get_client().get(YOUTUBE_RSS_URL, params={"channel_id": channel_id})
+        resp = await _get_client().get(url, params=params or {})
         resp.raise_for_status()
     except Exception as exc:
-        logger.info("YouTube RSS fetch failed for %s: %s", channel_id, exc)
-        return None
+        return None, exc
 
     try:
         channel_title, videos = _parse_feed_xml(resp.text, channel_id, default_channel_name)
     except ET.ParseError as exc:
-        logger.info("YouTube RSS parse failed for %s: %s", channel_id, exc)
-        return None
+        return None, exc
 
     thumb: str | None = None
     if videos:
@@ -110,8 +108,54 @@ async def fetch_channel_videos_rss(
         if vt:
             thumb = vt[0].get("url")
 
-    return {
-        "channel_name": channel_title,
-        "thumbnail": thumb,
-        "videos": videos,
-    }
+    return (
+        {
+            "channel_name": channel_title,
+            "thumbnail": thumb,
+            "videos": videos,
+        },
+        None,
+    )
+
+
+async def fetch_channel_videos_rss(
+    channel_id: str, default_channel_name: str
+) -> dict[str, Any] | None:
+    """
+    Fetch channel uploads via Atom/RSS. Tries YouTube's feed and Invidious's proxied feed in parallel;
+    Invidious may succeed when the container cannot reach YouTube directly.
+
+    Returns Invidious-shaped video list plus resolved channel title and a thumbnail URL, or None if both fail.
+    """
+    yt_task = _fetch_rss_xml(
+        channel_id,
+        default_channel_name,
+        YOUTUBE_RSS_URL,
+        params={"channel_id": channel_id},
+    )
+    inv_url = f"{INVIDIOUS_URL.rstrip('/')}/feed/channel/{channel_id}"
+    iv_task = _fetch_rss_xml(channel_id, default_channel_name, inv_url)
+
+    yt_result, iv_result = await asyncio.gather(yt_task, iv_task)
+
+    yt_data, yt_err = yt_result
+    iv_data, iv_err = iv_result
+
+    if yt_err is not None:
+        logger.info("YouTube RSS fetch failed for %s: %s", channel_id, yt_err)
+    if iv_err is not None:
+        logger.info("Invidious RSS fetch failed for %s: %s", channel_id, iv_err)
+
+    def n_v(d: dict[str, Any] | None) -> int:
+        return len((d or {}).get("videos") or [])
+
+    # Prefer direct YouTube when it has entries; otherwise use Invidious-hosted feed.
+    if yt_data and n_v(yt_data) > 0:
+        return yt_data
+    if iv_data and n_v(iv_data) > 0:
+        return iv_data
+    if yt_data:
+        return yt_data
+    if iv_data:
+        return iv_data
+    return None
