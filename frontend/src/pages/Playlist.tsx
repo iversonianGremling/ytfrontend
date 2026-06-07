@@ -384,8 +384,15 @@ export default function Playlist() {
       {!loading && !error && playlist && (
         <div className="flex flex-col gap-4">
           <section className={`border border-border bg-bg-2 p-4 ${albumView ? 'rounded-card' : 'rounded-panel'}`}>
-            <button type="button" className="secondary mb-3" onClick={handleBack}>
-              ← Back
+            <button
+              type="button"
+              className="mb-3 flex h-9 w-9 items-center justify-center rounded-full bg-bg-3/80 text-text-2 transition-colors hover:text-text"
+              onClick={handleBack}
+              aria-label="Back"
+            >
+              <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="m15 18-6-6 6-6" />
+              </svg>
             </button>
 
             <div className="flex flex-col gap-4 md:flex-row">

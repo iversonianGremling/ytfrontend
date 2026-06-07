@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { Shuffle, Repeat, Repeat1, Radio } from 'lucide-react'
 import { useQueueStore } from '../stores/queue'
 
 interface QueuePanelProps {
@@ -23,26 +24,7 @@ function isUnavailableTitle(title: string | undefined) {
 const repeatLabels: Record<string, string> = { off: 'No repeat', all: 'Repeat all', one: 'Repeat one' }
 
 function QueueShuffleIcon({ className = 'h-6 w-6' }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" className={className}>
-      <path
-        d="M3 7h4l10 10h4"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path d="M17 17h3v3" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-      <path
-        d="M3 17h4l3-3"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path d="M17 7h3V4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  )
+  return <Shuffle aria-hidden="true" className={className} />
 }
 
 function QueueRepeatIcon({
@@ -52,17 +34,12 @@ function QueueRepeatIcon({
   mode: 'off' | 'all' | 'one'
   className?: string
 }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" className={className}>
-      <path d="M4 7h13l3 3" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M20 10V6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M20 17H7l-3-3" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M4 14v4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-      {mode === 'one' ? (
-        <path d="M12 9.5v5" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
-      ) : null}
-    </svg>
-  )
+  if (mode === 'one') return <Repeat1 aria-hidden="true" className={className} />
+  return <Repeat aria-hidden="true" className={className} />
+}
+
+function QueueRadioIcon({ className = 'h-6 w-6' }: { className?: string }) {
+  return <Radio aria-hidden="true" className={className} />
 }
 
 export default function QueuePanel({ onSelectVideo }: QueuePanelProps) {
@@ -75,6 +52,9 @@ export default function QueuePanel({ onSelectVideo }: QueuePanelProps) {
   const clearQueue = useQueueStore((s) => s.clearQueue)
   const toggleShuffle = useQueueStore((s) => s.toggleShuffle)
   const cycleRepeat = useQueueStore((s) => s.cycleRepeat)
+  const radioActive = useQueueStore((s) => s.radioActive)
+  const radioLoading = useQueueStore((s) => s.radioLoading)
+  const setRadioActive = useQueueStore((s) => s.setRadioActive)
 
   const totalDuration = useMemo(
     () => queue.reduce((sum, item) => sum + (item.duration || 0), 0),
@@ -93,6 +73,23 @@ export default function QueuePanel({ onSelectVideo }: QueuePanelProps) {
                 : 'Nothing queued'}
           </p>
           <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              className={
+                radioActive
+                  ? 'nav-chip nav-chip-active inline-flex h-9 min-w-9 items-center justify-center px-2 py-0'
+                  : 'nav-chip inline-flex h-9 min-w-9 items-center justify-center px-2 py-0'
+              }
+              title={radioActive ? 'Radio on — auto-playing similar tracks' : 'Start radio from the current track'}
+              aria-pressed={radioActive}
+              onClick={() => setRadioActive(!radioActive)}
+            >
+              {radioLoading ? (
+                <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
+              ) : (
+                <QueueRadioIcon />
+              )}
+            </button>
             <button
               type="button"
               className={

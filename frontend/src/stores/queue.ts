@@ -10,6 +10,10 @@ interface QueueState {
   queueSource: QueueSource | null
   shuffleMode: boolean
   repeatMode: RepeatMode
+  /** Endless per-track radio: when on, the queue auto-extends with recommendations. */
+  radioActive: boolean
+  /** True while a radio auto-extend fetch is in flight (for UI spinners). */
+  radioLoading: boolean
 
   playQueue: (videos: QueueItem[], startIndex?: number, source?: QueueSource | null) => void
   addToQueue: (video: QueueItem) => void
@@ -21,6 +25,10 @@ interface QueueState {
   goToPrev: () => void
   toggleShuffle: () => void
   cycleRepeat: () => void
+  setRadioActive: (on: boolean) => void
+  setRadioLoading: (on: boolean) => void
+  /** Append items, skipping any videoId already present in the queue. */
+  appendToQueue: (items: QueueItem[]) => void
 }
 
 export const useQueueStore = create<QueueState>((set, get) => ({
@@ -29,6 +37,8 @@ export const useQueueStore = create<QueueState>((set, get) => ({
   queueSource: null,
   shuffleMode: false,
   repeatMode: 'off',
+  radioActive: false,
+  radioLoading: false,
 
   playQueue: (videos, startIndex = 0, source = null) => set({ queue: videos, queueIndex: startIndex, queueSource: source }),
 
@@ -51,8 +61,18 @@ export const useQueueStore = create<QueueState>((set, get) => ({
     return { queue: copy, queueIndex: nextIndex }
   }),
 
-  clearQueue: () => set({ queue: [], queueIndex: -1, queueSource: null }),
+  clearQueue: () => set({ queue: [], queueIndex: -1, queueSource: null, radioActive: false, radioLoading: false }),
   setQueueIndex: (i) => set({ queueIndex: i }),
+
+  setRadioActive: (on) => set({ radioActive: on, ...(on ? {} : { radioLoading: false }) }),
+  setRadioLoading: (on) => set({ radioLoading: on }),
+
+  appendToQueue: (items) => set((s) => {
+    const seen = new Set(s.queue.map((q) => q.videoId))
+    const fresh = items.filter((it) => it.videoId && !seen.has(it.videoId))
+    if (fresh.length === 0) return s
+    return { queue: [...s.queue, ...fresh] }
+  }),
 
   goToNext: () => {
     const { queue, queueIndex, repeatMode } = get()

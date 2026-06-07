@@ -5,6 +5,7 @@ import AlbumStarRating from '../components/AlbumStarRating'
 import { api } from '../lib/api'
 import { effectiveAlbumRuntimeSeconds, formatMusicCompactCount, formatMusicDuration, musicAlbumPath, musicArtistPath } from '../lib/musicNavigation'
 import { MUSIC_AUTO_FOLLOW_MIN_RATING } from '../lib/musicFollow'
+import { startRadioFromSeed } from '../lib/startRadio'
 import type { FollowedArtist, MusicAlbumGroup, MusicArtistDetailResponse, MusicArtistMatch } from '../types'
 
 function sourceBadgeLabel(value?: string) {
@@ -132,10 +133,6 @@ function AlbumCard({
     e.stopPropagation()
     if (bandcampPrimary && bandcampAlbumUrl) {
       window.open(bandcampAlbumUrl, '_blank', 'noopener,noreferrer')
-    } else if (canOpenPlaylist) {
-      navigate(`/playlist/${album.primary_playlist_id}`)
-    } else if (canOpenVideo) {
-      navigate(`/watch?v=${encodeURIComponent(album.primary_video_id!)}`)
     } else {
       navigate(musicAlbumPath(album))
     }
@@ -203,12 +200,12 @@ function AlbumCard({
         <div className="flex flex-wrap gap-1.5">
           {/* Only show secondary stream/video buttons when they're not the primary play target */}
           {canOpenPlaylist && bandcampPrimary ? (
-            <button type="button" className={BTN} onClick={() => navigate(`/playlist/${album.primary_playlist_id}`)}>
+            <button type="button" className={BTN} onClick={() => navigate(musicAlbumPath(album))}>
               YT stream
             </button>
           ) : null}
           {canOpenVideo && bandcampPrimary ? (
-            <button type="button" className={BTN} onClick={() => navigate(`/watch?v=${encodeURIComponent(album.primary_video_id!)}`)}>
+            <button type="button" className={BTN} onClick={() => navigate(musicAlbumPath(album))}>
               Video
             </button>
           ) : null}
@@ -238,6 +235,7 @@ export default function MusicArtist() {
   const [error, setError] = useState('')
   const [followedArtist, setFollowedArtist] = useState<FollowedArtist | null>(null)
   const [followBusy, setFollowBusy] = useState(false)
+  const [artistRadioBusy, setArtistRadioBusy] = useState(false)
   const [followCheckBusy, setFollowCheckBusy] = useState(false)
   const [albumRatingBusy, setAlbumRatingBusy] = useState<Record<string, boolean>>({})
   const [albumSort, setAlbumSort] = useState<'year-asc' | 'year-desc' | 'title' | 'rating'>('year-desc')
@@ -301,6 +299,16 @@ export default function MusicArtist() {
       cancelled = true
     }
   }, [artist?.name])
+
+  async function handleStartRadio() {
+    if (!artist || artistRadioBusy) return
+    setArtistRadioBusy(true)
+    try {
+      await startRadioFromSeed({ artist: artist.name })
+    } finally {
+      setArtistRadioBusy(false)
+    }
+  }
 
   async function refreshFollowState(targetName: string) {
     const result = await api.musicArtistFollowState(targetName)
@@ -454,6 +462,19 @@ export default function MusicArtist() {
                   {artist.match_confidence != null ? <span className="rounded-full border border-white/15 bg-black/18 px-2.5 py-1">{Math.round(artist.match_confidence * 100)}% match</span> : null}
                 </div>
                 <div className="mt-5 flex flex-wrap gap-3">
+                  <button
+                    type="button"
+                    className="flex items-center gap-2 rounded-full bg-accent px-4 py-2 text-[12px] font-semibold text-on-accent transition-colors hover:bg-accent-hover hover:text-on-accent hover:brightness-100 disabled:opacity-50"
+                    onClick={() => { void handleStartRadio() }}
+                    disabled={artistRadioBusy}
+                    title={`Start an endless radio from ${artist.name}`}
+                  >
+                    <svg viewBox="0 0 24 24" className="h-[15px] w-[15px] shrink-0" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M7.76 16.24a6 6 0 0 1 0-8.48M16.24 7.76a6 6 0 0 1 0 8.48M4.93 19.07a10 10 0 0 1 0-14.14M19.07 4.93a10 10 0 0 1 0 14.14" />
+                      <circle cx="12" cy="12" r="2" />
+                    </svg>
+                    {artistRadioBusy ? 'Starting' : 'Start radio'}
+                  </button>
                   <button
                     type="button"
                     className={`rounded-full px-4 py-2 text-[12px] font-semibold transition-colors ${

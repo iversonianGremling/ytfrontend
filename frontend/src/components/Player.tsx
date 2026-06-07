@@ -21,10 +21,11 @@ import { BANDCAMP_DIRECT_VIDEO_ID, usePlayerStore } from '../stores/player'
 import { useCategoryPanel } from '../stores/categoryPanel'
 import { useQueueStore } from '../stores/queue'
 import { useSearchModeStore } from '../stores/searchMode'
+import { activateQueueItem } from '../lib/queueNav'
 import { useMusicPanel } from '../stores/musicPanel'
 import { resolvePlayerMode } from '../lib/playerMode'
 import type { MusicFallbackResponse, MusicLyricsResponse, MusicRecommendation, QueueItem, QueueSource, VideoInfo, Subtitle } from '../types'
-import { Maximize2, Minimize2, Shuffle, Repeat, Repeat1 } from 'lucide-react'
+import { Maximize2, Minimize2, Shuffle, Repeat, Repeat1, Radio } from 'lucide-react'
 
 function fmt(s: number): string {
   if (!s || !isFinite(s)) return '0:00'
@@ -345,15 +346,10 @@ function MusicDockShuffleIcon({ className = 'h-[26px] w-[26px]' }: { className?:
 }
 
 function MusicDockSkipBackIcon({ className = 'h-[26px] w-[26px]' }: { className?: string }) {
+  // Filled skip-previous glyph — mirror of MusicDockSkipForwardIcon so prev/next match.
   return (
-    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" className={className}>
-      <path
-        d="M19 12H7m5-5-5 5 5 5"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className={className}>
+      <path d="M7.9 5.5v13H5.5v-13h2.4zM18 5.5L10 12l8 6.5v-13z" />
     </svg>
   )
 }
@@ -1045,6 +1041,8 @@ export default function Player({
   const goToNext = useQueueStore((s) => s.goToNext)
   const goToPrev = useQueueStore((s) => s.goToPrev)
   const removeFromQueue = useQueueStore((s) => s.removeFromQueue)
+  const radioActive = useQueueStore((s) => s.radioActive)
+  const setRadioActive = useQueueStore((s) => s.setRadioActive)
 
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -1856,7 +1854,9 @@ export default function Player({
       return
     }
     if (queueIndex > 0) {
+      const target = queue[queueIndex - 1]
       goToPrev()
+      activateQueueItem(target)
     } else {
       doSeek(0)
     }
@@ -1869,11 +1869,21 @@ export default function Player({
     }
     if (!queuedCurrent) return
     if (nextQueueItem) {
+      const target = nextQueueItem
       goToNext()
+      const snap = useQueueStore.getState()
+      const onTarget = snap.queue[snap.queueIndex]?.videoId === target.videoId
+      // Instant skip via the preloaded idle <video> when it's ready; otherwise
+      // activate the track so the load effect plays it. (The music app has no
+      // queue→player bridge, so goToNext alone would not advance playback.)
+      if (!(onTarget && promotePreloaded(target))) {
+        activateQueueItem(target)
+      }
       return
     }
     if (repeatMode === 'all' && queue.length > 1) {
       setQueueIndex(0)
+      activateQueueItem(queue[0])
     }
   }
 
@@ -2300,6 +2310,48 @@ export default function Player({
     })
   }, [deleteDownloadIfInactive, nextQueueItem, prevQueueItem, queue, queuedCurrent, queueSource])
 
+  // Proactively line up the NEXT music track *during* playback (not at track end)
+  // so the pre-buffer effect above can buffer it on the idle slot and the advance
+  // is gapless. Only fires when nothing is already queued after the current track;
+  // when radio is on or a playlist is loaded, `nextQueueItem` already exists and
+  // this is a no-op. Mirrors the music-autoplay rules used in `onEnded`.
+  const musicAutoNextRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (repeatMode !== 'off') return
+    if (nextQueueItem) return
+    if (!queuedCurrent) return
+    const info = infoRef.current || videoInfoState
+    if (!info || mediaTypeFor(info) !== 'music' || isMusicVideo(info)) return
+    if (isRemotePlaylistOrAlbumQueue(useQueueStore.getState().queueSource)) return
+    if (musicAutoNextRef.current === videoId) return
+    musicAutoNextRef.current = videoId
+
+    let cancelled = false
+    ;(async () => {
+      try {
+        const recs = await api.musicRecommendations(videoId)
+        if (cancelled || currentIdRef.current !== videoId) return
+        const best = pickStrongestMusicRecommendation(recs, videoId)
+        if (!best?.video_id) return
+        const q = useQueueStore.getState()
+        if (q.queue.some((it) => it.videoId === best.video_id)) return
+        q.appendToQueue([{
+          videoId: best.video_id,
+          title: best.title || best.track,
+          thumbnail: best.thumbnail,
+          duration: best.lengthSeconds,
+          author: best.artist || best.author,
+          artist: best.artist,
+          track: best.track,
+        }])
+      } catch {
+        // best-effort; onEnded still has a reactive fallback
+      }
+    })()
+    return () => { cancelled = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [videoId, nextQueueItem, queuedCurrent, repeatMode, videoInfoState])
+
   // === Video event handlers ===
 
   /** Mux uses API duration first; once the demuxed timeline is complete, clamp to the actual length. */
@@ -2468,7 +2520,12 @@ export default function Player({
     setUpgrading(false)
     setPaused(el?.paused ?? false)
 
-    if (playModeRef.current !== 'mux' && resumeAtRef.current > 10) {
+    // Restore position after a non-mux reload. Must honor ANY real resume position
+    // (not just >10s): stall recovery within the first few seconds sets resumeAtRef to
+    // the live position, and a >10 gate dropped it — leaving the reloaded stream stuck at
+    // 0, i.e. "playback jumps back to the start right after it begins". The 0.5s epsilon
+    // just skips a pointless seek when we're already effectively at the start.
+    if (playModeRef.current !== 'mux' && resumeAtRef.current > 0.5) {
       const el = activeVideoEl()
       if (el) el.currentTime = resumeAtRef.current
       setDisplayTime(resumeAtRef.current)
@@ -2745,6 +2802,68 @@ export default function Player({
     setUpgrading(false)
   }, [videoId, doStartProxy, doStartMux, doStartLq, doStartMpv, handleUnavailableTrack, queuedCurrent])
 
+  /**
+   * Promote the already-preloaded idle <video> to active when `target` is the
+   * track we prefetched (`preparedNextIdRef`). The queue must already point at
+   * `target`. Returns true on a seamless swap (no teardown/reload), false when
+   * nothing is preloaded for `target` (caller falls back to the normal load
+   * path). Shared by natural track-end (onEnded) and manual Next.
+   */
+  function promotePreloaded(target: QueueItem | null): boolean {
+    const preloadedInfo = preloadInfoRef.current
+    if (!target || preparedNextIdRef.current !== target.videoId || !preloadedInfo) return false
+
+    skipFullLoadRef.current = target.videoId
+    preparedNextIdRef.current = null
+    preloadInfoRef.current = null
+
+    const newSlot = 1 - activeSlotRef.current
+    activeSlotRef.current = newSlot
+    setActiveSlot(newSlot)
+
+    const el = activeVideoEl()
+    if (el) {
+      el.muted = mutedRef.current
+      el.volume = volumeRef.current
+      void el.play().catch(() => {})
+    }
+
+    infoRef.current = preloadedInfo
+    setVideoInfoState(preloadedInfo)
+    const dur = preloadedInfo.duration || 0
+    apiDurationRef.current = dur
+    setDuration(dur)
+    durationRef.current = dur
+    muxStartRef.current = 0
+    displayTimeRef.current = 0
+    setDisplayTime(0)
+    setPaused(false)
+    gotDataRef.current = true
+    retryCountRef.current = 0
+    muxFailedRef.current = false
+    playModeRef.current = 'proxy'
+    setPlayMode('proxy')
+    setYtdlpReady(false)
+    ytdlpReadyRef.current = false
+    setLoading(false)
+    setUpgrading(false)
+    setError(null)
+    setLoadingTitle(displayTitleForInfo(preloadedInfo))
+    setLoadingThumbnail(displayThumbnailForInfo(preloadedInfo))
+    activatePlayer(target.videoId, playerSnapshotFromInfo(preloadedInfo))
+    if (preloadedInfo.subtitles?.length) setSubtitles(preloadedInfo.subtitles ?? [])
+
+    const oldEl = inactiveVideoEl()
+    if (oldEl) {
+      oldEl.pause()
+      try {
+        oldEl.removeAttribute('src')
+        oldEl.load()
+      } catch { /* ignore */ }
+    }
+    return true
+  }
+
   const onEnded = useCallback((e: React.SyntheticEvent<HTMLVideoElement>) => {
     if (e.currentTarget !== activeVideoEl()) return
     persistHistory(true)
@@ -2767,75 +2886,20 @@ export default function Player({
         idxBefore >= 0 && idxBefore < queueState.queue.length - 1
           ? queueState.queue[idxBefore + 1]
           : null
-      const preloadedInfo = preloadInfoRef.current
-      const trySeamless = Boolean(
-        upcoming
-        && preparedNextIdRef.current === upcoming.videoId
-        && preloadedInfo,
-      )
-
-      if (trySeamless && upcoming && preloadedInfo) {
-        goToNext()
-        const snap = useQueueStore.getState()
-        const advancedOk =
-          idxBefore !== snap.queueIndex
-          && snap.queue[snap.queueIndex]?.videoId === upcoming.videoId
-        if (advancedOk) {
-          skipFullLoadRef.current = upcoming.videoId
-          preparedNextIdRef.current = null
-          preloadInfoRef.current = null
-
-          const newSlot = 1 - activeSlotRef.current
-          activeSlotRef.current = newSlot
-          setActiveSlot(newSlot)
-
-          const el = activeVideoEl()
-          if (el) {
-            el.muted = mutedRef.current
-            el.volume = volumeRef.current
-            void el.play().catch(() => {})
-          }
-
-          infoRef.current = preloadedInfo
-          setVideoInfoState(preloadedInfo)
-          const dur = preloadedInfo.duration || 0
-          apiDurationRef.current = dur
-          setDuration(dur)
-          durationRef.current = dur
-          muxStartRef.current = 0
-          displayTimeRef.current = 0
-          setDisplayTime(0)
-          setPaused(false)
-          gotDataRef.current = true
-          retryCountRef.current = 0
-          muxFailedRef.current = false
-          playModeRef.current = 'proxy'
-          setPlayMode('proxy')
-          setYtdlpReady(false)
-          ytdlpReadyRef.current = false
-          setLoading(false)
-          setUpgrading(false)
-          setError(null)
-          setLoadingTitle(displayTitleForInfo(preloadedInfo))
-          setLoadingThumbnail(displayThumbnailForInfo(preloadedInfo))
-          activatePlayer(upcoming.videoId, playerSnapshotFromInfo(preloadedInfo))
-          if (preloadedInfo.subtitles?.length) setSubtitles(preloadedInfo.subtitles ?? [])
-
-          const oldEl = inactiveVideoEl()
-          if (oldEl) {
-            oldEl.pause()
-            try {
-              oldEl.removeAttribute('src')
-              oldEl.load()
-            } catch { /* ignore */ }
-          }
-          return
-        }
-      }
-
       goToNext()
       const nextQueue = useQueueStore.getState()
       const advanced = idxBefore !== nextQueue.queueIndex
+
+      // Seamless handoff: if we advanced onto the already-preloaded track, promote
+      // the idle <video> element instead of tearing it down and reloading.
+      if (
+        advanced
+        && upcoming
+        && nextQueue.queue[nextQueue.queueIndex]?.videoId === upcoming.videoId
+        && promotePreloaded(upcoming)
+      ) {
+        return
+      }
       if (
         repeatMode === 'off'
         && !advanced
@@ -3258,14 +3322,10 @@ export default function Player({
     }
 
     // center single tap
-    if (compactControlLayout && !musicNowPlayingGestures) {
-      if (pausedRef.current) {
-        const el = activeVideoEl()
-        setPlayPulseIcon(el?.paused ? 'play' : 'pause')
-        togglePlay()
-        setPlayPulse(true)
-        window.setTimeout(() => setPlayPulse(false), 800)
-      }
+    // Mobile / touch (video AND music cover art): a tap on the picture only reveals the
+    // chrome (controls + scrubber) — it never plays/pauses. Play/pause is the center button's
+    // job; edge taps still seek. Applies to both the video app and ytmusic.
+    if (compactControlLayout) {
       bumpControlsVisibility(MOBILE_CONTROL_HIDE_MS)
       return
     }
@@ -4345,7 +4405,7 @@ export default function Player({
       {/* Loading / error overlay */}
       {(loading || (upgrading && !showLowQFallback) || error) && !miniMusicBar && (
         <div className={`absolute inset-0 z-[11] flex items-center justify-center ${error && (fallbackSuggestion?.bandcamp_url || streamError) ? 'pointer-events-auto' : 'pointer-events-none'}`}>
-          {displayCover && !showMusicShell && (!error || streamError) && (
+          {displayCover && !showMusicShell && (!error || streamError) && !gotDataRef.current && (
             mini && onMaximize ? (
               <button
                 type="button"
@@ -5021,7 +5081,7 @@ export default function Player({
                     <button
                       type="button"
                       onClick={togglePlay}
-                      className="flex h-11 w-11 items-center justify-center rounded-full bg-music text-on-accent shadow-[0_10px_24px_rgba(0,0,0,0.35)] transition-transform hover:scale-105 hover:bg-music-hover active:scale-95"
+                      className="flex h-11 w-11 items-center justify-center rounded-full bg-music text-on-accent shadow-[0_10px_24px_rgba(0,0,0,0.35)] transition-transform hover:scale-105 hover:bg-music-hover hover:text-on-accent hover:brightness-100 active:scale-95"
                       title={paused ? 'Play' : 'Pause'}
                       aria-label={paused ? 'Play' : 'Pause'}
                     >
@@ -5257,7 +5317,7 @@ export default function Player({
               </button>
               <button
                 type="button"
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white p-0 text-black shadow-none transition-all hover:scale-[1.03] active:scale-[0.97]"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-music p-0 text-on-accent shadow-none transition-all hover:bg-music-hover hover:scale-[1.03] hover:text-on-accent hover:brightness-100 active:scale-[0.97]"
                 onClick={togglePlay}
                 title={paused ? 'Play' : 'Pause'}
                 aria-label={paused ? 'Play' : 'Pause'}
@@ -5358,13 +5418,11 @@ export default function Player({
                   aria-label={hasPrevTrack && displayTime <= 1 ? 'Previous track' : 'Restart track'}
                   disabled={!canUsePrevTrack}
                 >
-                  <svg viewBox="0 0 24 24" className="h-[26px] w-[26px]" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <polyline points="15,18 9,12 15,6" />
-                  </svg>
+                  <MusicDockSkipBackIcon className="h-[26px] w-[26px]" />
                 </button>
                 <button
                   type="button"
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent shadow-none transition-all duration-150 hover:scale-[1.03] hover:bg-accent-hover active:scale-[0.98]"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-music text-on-accent shadow-none transition-all duration-150 hover:scale-[1.03] hover:bg-music-hover hover:text-on-accent hover:brightness-100 active:scale-[0.98]"
                   onClick={togglePlay}
                   title={paused ? 'Play' : 'Pause'}
                   aria-label={paused ? 'Play' : 'Pause'}
@@ -5401,6 +5459,18 @@ export default function Player({
                   onClick={() => cycleRepeat()}
                 >
                   <MusicDockRepeatIcon mode={repeatMode} />
+                </button>
+                <button
+                  type="button"
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-md border-0 bg-transparent p-0 transition-colors ${
+                    radioActive ? 'text-music hover:text-music' : 'text-white/45 hover:text-white'
+                  }`}
+                  title={radioActive ? 'Radio on — auto-playing similar tracks' : 'Start radio from this track'}
+                  aria-label="Radio"
+                  aria-pressed={radioActive}
+                  onClick={() => setRadioActive(!radioActive)}
+                >
+                  <Radio className="h-[26px] w-[26px]" aria-hidden="true" />
                 </button>
               </div>
 

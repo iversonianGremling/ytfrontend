@@ -11,6 +11,7 @@ import {
   musicArtistPath,
 } from '../lib/musicNavigation'
 import { buildVirtualTrackMarkers, orderedAlbumTracks, virtualStartForTrack } from '../lib/albumVirtualTracks'
+import { startRadioFromSeed } from '../lib/startRadio'
 import { usePlayerStore } from '../stores/player'
 import { useQueueStore } from '../stores/queue'
 import type { FollowedArtist, InvidiousVideo, MusicAlbumDetailResponse, MusicAlbumGroup, MusicAlbumTrack, QueueItem, QueueSource } from '../types'
@@ -82,17 +83,11 @@ function MoreAlbumCard({
   const navigate = useNavigate()
   const bandcampAlbumUrl = (album.bandcamp_url || '').trim()
   const bandcampPrimary = Boolean(album.primary_target_kind === 'bandcamp' && bandcampAlbumUrl)
-  const canOpenPlaylist = Boolean(album.primary_playlist_id)
-  const canOpenVideo = Boolean(album.primary_video_id)
 
   function handlePlay(e: React.MouseEvent) {
     e.stopPropagation()
     if (bandcampPrimary && bandcampAlbumUrl) {
       window.open(bandcampAlbumUrl, '_blank', 'noopener,noreferrer')
-    } else if (canOpenPlaylist) {
-      navigate(`/playlist/${album.primary_playlist_id}`)
-    } else if (canOpenVideo) {
-      navigate(`/watch?v=${encodeURIComponent(album.primary_video_id!)}`)
     } else {
       navigate(musicAlbumPath(album))
     }
@@ -259,6 +254,7 @@ export default function MusicAlbum() {
   const [fullAlbumCandidates, setFullAlbumCandidates] = useState<InvidiousVideo[]>([])
   const [fullAlbumLoading, setFullAlbumLoading] = useState(false)
   const [albumPlayBusy, setAlbumPlayBusy] = useState(false)
+  const [albumRadioBusy, setAlbumRadioBusy] = useState(false)
   const [playMode, setPlayMode] = useState<AlbumPlayMode>('songs')
   const [songsProgress, setSongsProgress] = useState<{ done: number; total: number } | null>(null)
   const activatePlayer = usePlayerStore((s) => s.activatePlayer)
@@ -602,9 +598,59 @@ export default function MusicAlbum() {
     }
   }
 
+  async function handleStartRadio() {
+    if (!album || albumRadioBusy) return
+    setAlbumRadioBusy(true)
+    try {
+      await startRadioFromSeed({
+        artist: album.artist || undefined,
+        track: data?.tracks?.[0]?.title || undefined,
+      })
+    } finally {
+      setAlbumRadioBusy(false)
+    }
+  }
+
+  async function playPlaylistById(playlistId: string, label?: string) {
+    setAlbumPlayBusy(true)
+    try {
+      const { videos } = await api.playlist(playlistId)
+      const items: QueueItem[] = (videos || [])
+        .filter((v) => v.videoId)
+        .map((v) => ({
+          videoId: v.videoId,
+          title: v.title,
+          thumbnail: v.videoThumbnails?.[0]?.url || album?.cover_art || undefined,
+          duration: v.lengthSeconds ?? undefined,
+          author: v.author || album?.artist || undefined,
+        }))
+      if (items.length === 0) return
+      const source: QueueSource = {
+        kind: 'playlist',
+        playlistId,
+        title: label || album?.title || 'Playlist',
+        thumbnail: album?.cover_art || undefined,
+        author: album?.artist || undefined,
+        totalItems: items.length,
+      }
+      playQueue(items, 0, source)
+      const first = items[0]
+      activatePlayer(first.videoId, {
+        title: first.title,
+        artist: first.author || album?.artist || '',
+        album: album?.title,
+        thumbnail: first.thumbnail || album?.cover_art,
+        mediaKind: 'music',
+        preferClientNowPlaying: true,
+      })
+    } finally {
+      setAlbumPlayBusy(false)
+    }
+  }
+
   function handlePlayPlaylist() {
     if (!album?.primary_playlist_id) return
-    navigate(`/playlist/${album.primary_playlist_id}`)
+    void playPlaylistById(album.primary_playlist_id)
   }
 
   async function handlePlayAllSongs() {
@@ -659,7 +705,16 @@ export default function MusicAlbum() {
         totalItems: items.length,
       }
       playQueue(items, 0, source)
-      navigate(`/watch?v=${encodeURIComponent(items[0].videoId)}`)
+      const first = items[0]
+      activatePlayer(first.videoId, {
+        title: first.title,
+        track: first.title,
+        artist: first.author || album.artist || '',
+        album: album.title,
+        thumbnail: first.thumbnail || album.cover_art,
+        mediaKind: 'music',
+        preferClientNowPlaying: true,
+      })
     } finally {
       setSongsProgress(null)
       setAlbumPlayBusy(false)
@@ -790,7 +845,7 @@ export default function MusicAlbum() {
               {autoFollowToast}
             </div>
           ) : null}
-          <section className="relative overflow-hidden bg-[linear-gradient(180deg,rgba(73,49,23,0.95),rgba(17,21,32,0.98)_58%,rgba(9,12,20,1))]">
+          <section className="relative -mx-3 -mt-3 overflow-hidden bg-[linear-gradient(180deg,rgba(73,49,23,0.95),rgba(17,21,32,0.98)_58%,rgba(9,12,20,1))] sm:-mx-4 sm:-mt-4 lg:-mx-5 lg:-mt-5">
             <div className="absolute inset-x-0 top-0 h-40 bg-[radial-gradient(circle_at_top_left,rgba(255,255,255,0.18),transparent_44%)]" />
             <div className="relative flex flex-col gap-4 p-5 md:p-7">
               <div className="flex items-center">
@@ -838,7 +893,7 @@ export default function MusicAlbum() {
                 <div className="mt-5 flex flex-wrap items-center gap-3">
                   <button
                     type="button"
-                    className="flex h-14 w-14 flex-shrink-0 items-center justify-center rounded-full bg-accent text-on-accent shadow-lg transition-all duration-200 hover:scale-[1.06] hover:bg-accent-hover active:scale-100 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:scale-100"
+                    className="flex h-14 w-14 flex-shrink-0 items-center justify-center rounded-full bg-accent text-on-accent shadow-lg transition-all duration-200 hover:scale-[1.06] hover:bg-accent-hover hover:text-on-accent hover:brightness-100 active:scale-100 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:scale-100"
                     onClick={() => { void handlePlayAll() }}
                     disabled={albumPlayBusy || (playMode === 'fullAlbum' && fullAlbumLoading && fullAlbumCandidates.length === 0)}
                     title={
@@ -850,13 +905,26 @@ export default function MusicAlbum() {
                   >
                     <svg viewBox="0 0 24 24" className="ml-0.5 h-6 w-6" fill="currentColor"><polygon points="5,3 19,12 5,21" /></svg>
                   </button>
+                  <button
+                    type="button"
+                    className="flex h-9 items-center gap-2 border-0 bg-transparent px-1 text-[13px] font-semibold text-white/75 transition-colors hover:text-white disabled:opacity-50"
+                    onClick={() => { void handleStartRadio() }}
+                    disabled={albumRadioBusy}
+                    title="Start an endless radio from this album"
+                  >
+                    <svg viewBox="0 0 24 24" className="h-[17px] w-[17px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M7.76 16.24a6 6 0 0 1 0-8.48M16.24 7.76a6 6 0 0 1 0 8.48M4.93 19.07a10 10 0 0 1 0-14.14M19.07 4.93a10 10 0 0 1 0 14.14" />
+                      <circle cx="12" cy="12" r="2" />
+                    </svg>
+                    {albumRadioBusy ? 'Starting' : 'Radio'}
+                  </button>
                   {bandcampAlbumUrl ? (
                     <a
                       href={bandcampAlbumUrl}
                       target="_blank"
                       rel="noopener noreferrer"
                       title="Open on Bandcamp"
-                      className="flex h-9 w-9 items-center justify-center rounded-full border border-white/25 bg-black/28 text-white/72 transition-colors hover:border-white/42 hover:text-white"
+                      className="flex h-9 w-9 items-center justify-center border-0 bg-transparent text-white/55 transition-colors hover:text-white"
                     >
                       <BandcampIcon />
                     </a>
@@ -866,7 +934,7 @@ export default function MusicAlbum() {
                       target="_blank"
                       rel="noopener noreferrer"
                       title="Search on Bandcamp"
-                      className="flex h-9 w-9 items-center justify-center rounded-full border border-white/25 bg-black/28 text-white/72 transition-colors hover:border-white/42 hover:text-white"
+                      className="flex h-9 w-9 items-center justify-center border-0 bg-transparent text-white/55 transition-colors hover:text-white"
                     >
                       <BandcampIcon />
                     </a>
@@ -874,10 +942,10 @@ export default function MusicAlbum() {
                   {album.artist ? (
                     <button
                       type="button"
-                      className={`flex h-9 w-9 items-center justify-center rounded-full transition-colors ${
+                      className={`flex h-9 w-9 items-center justify-center border-0 bg-transparent transition-colors ${
                         followedArtist
-                          ? 'bg-white/12 text-white hover:bg-white/20'
-                          : 'border border-white/25 bg-black/28 text-white/72 hover:border-white/42 hover:text-white'
+                          ? 'text-white hover:text-white'
+                          : 'text-white/55 hover:text-white'
                       }`}
                       onClick={() => { void handleFollowToggle() }}
                       disabled={followBusy}
@@ -904,7 +972,7 @@ export default function MusicAlbum() {
                   />
                   <button
                     type="button"
-                    className="flex h-9 w-9 items-center justify-center rounded-full border border-white/25 bg-black/28 text-white/72 transition-colors hover:border-white/42 hover:text-white disabled:opacity-50"
+                    className="flex h-9 w-9 items-center justify-center border-0 bg-transparent text-white/55 transition-colors hover:text-white disabled:opacity-50"
                     onClick={() => { void handleOpenTagModal() }}
                     disabled={tagResolveBusy}
                     title={tagResolveBusy ? 'Preparing…' : 'Add to meta-tag'}
@@ -1084,7 +1152,7 @@ export default function MusicAlbum() {
                         key={variant.playlistId}
                         type="button"
                         className="flex items-center justify-between rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-bg-3"
-                        onClick={() => navigate(`/playlist/${variant.playlistId}`)}
+                        onClick={() => void playPlaylistById(variant.playlistId, variant.album?.version_label)}
                       >
                         <div className="min-w-0">
                           <p className="truncate text-[12px] font-medium text-text">{variant.album?.version_label || (index === 0 ? 'Primary match' : `Version ${index + 1}`)}</p>
@@ -1141,7 +1209,14 @@ export default function MusicAlbum() {
                         <button
                           type="button"
                           className="rounded-full bg-bg-3/70 px-3 py-1.5 text-[11px] text-text-2 transition-colors hover:text-text"
-                          onClick={() => navigate(`/watch?v=${v.videoId}`)}
+                          onClick={() => activatePlayer(v.videoId, {
+                            title: album.title,
+                            artist: album.artist || '',
+                            album: album.title,
+                            thumbnail: album.cover_art || v.videoThumbnails?.[0]?.url,
+                            mediaKind: 'music',
+                            isMusicVideo: true,
+                          })}
                         >
                           Watch
                         </button>

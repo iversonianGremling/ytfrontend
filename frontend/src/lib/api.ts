@@ -82,6 +82,80 @@ export interface FetchHealth {
   methods: Record<string, FetchHealthMethod>
 }
 
+/** A single music-confirmed YouTube track returned by the radio engine (`/v1/radio`). */
+export interface RadioTrack {
+  video_id: string
+  title: string
+  thumbnail?: string | null
+  duration?: number | null
+  author?: string | null
+  author_id?: string | null
+  track?: string
+  artist?: string
+  sources?: string[]
+  score?: number
+  is_music_confirmed?: boolean
+}
+
+export interface RadioSeedInput {
+  track?: string
+  artist?: string
+  video_id?: string
+}
+
+// ── classifier (genre / mood / decade) ──
+export interface ClassifyLabel {
+  name: string
+  existing: boolean
+  confidence: number
+}
+export interface ClassifySuggestion {
+  genres: ClassifyLabel[]
+  moods: ClassifyLabel[]
+  decade: string | null
+  year: number | null
+  cover_art: string | null
+  engine: string
+  cached: boolean
+}
+export interface ClassifyAlbumClassification {
+  genres: string[]
+  moods: string[]
+  decade: string | null
+  year: number | null
+}
+export interface ClassifyQueueItem {
+  album_key: string
+  artist: string
+  album: string
+  rating: number | null
+  cover_art: string
+  source: string
+  classification: ClassifyAlbumClassification | null
+  classified: boolean
+  has_suggestion: boolean
+  suggestion: ClassifySuggestion | null
+}
+export interface ClassifyBulkStatus {
+  running: boolean
+  scope: string
+  total: number
+  done: number
+  current: string
+  errors: number
+  started_at: number
+}
+export interface ClassifyQueueResponse {
+  items: ClassifyQueueItem[]
+  total: number
+  page: number
+  per_page: number
+}
+export interface ClassifyVocab {
+  genres: string[]
+  moods: string[]
+}
+
 export const api = {
   // Fetch pipeline observability
   fetchHealth: () => get<FetchHealth>('/fetch/health'),
@@ -137,6 +211,29 @@ export const api = {
   musicRecognize: (id: string) => get<MusicRecognition>(`/music/${id}/recognize`),
   musicRecommendations: (id: string, params?: { bandcamp_url?: string }) =>
     get<MusicRecommendation[]>(`/music/${id}/recommendations`, params ?? {}),
+  /**
+   * Per-track radio: seed (track, artist) pairs → ranked music-confirmed YouTube
+   * stream. Lives at /v1/radio (recommenderr), outside the /api base.
+   */
+  radio: async (
+    seeds: RadioSeedInput[],
+    opts: { limit?: number; exclude_video_ids?: string[] } = {},
+  ): Promise<RadioTrack[]> => {
+    const res = await fetch('/v1/radio', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({
+        seeds,
+        limit: opts.limit ?? 30,
+        hops: 1,
+        exclude_video_ids: opts.exclude_video_ids ?? [],
+      }),
+    })
+    if (!res.ok) throw new Error(`radio error ${res.status}`)
+    const data = (await res.json()) as { tracks?: RadioTrack[] }
+    return data.tracks ?? []
+  },
   musicLyrics: (id: string, params?: { track?: string; artist?: string; album?: string }) =>
     get<MusicLyricsResponse>(`/music/${id}/lyrics`, params ?? {}),
   musicStats: (limit = 6) => get<MusicStatsResponse>('/music/stats', { limit }),
@@ -255,6 +352,22 @@ export const api = {
     post<{ ok: boolean; video_id: string; tag_ids: number[] }>('/music/library/manual', body),
   setMusicLibraryGenre: (videoId: string, genre: string | null) =>
     put<{ ok: boolean }>(`/music/library/${encodeURIComponent(videoId)}/genre`, { genre }),
+
+  // ── genre / mood / decade classifier ──
+  classifyQueue: (scope: 'rated' | 'all' = 'rated', page = 1, perPage = 40) =>
+    get<ClassifyQueueResponse>('/music/classify/queue', { scope, page, per_page: perPage }),
+  classifyVocab: () => get<ClassifyVocab>('/music/classify/vocab'),
+  classifySuggest: (body: { album_key?: string; artist: string; album: string; refresh?: boolean }) =>
+    post<ClassifySuggestion>('/music/classify/suggest', body),
+  classifyApply: (body: {
+    album_key?: string; artist: string; album: string
+    genres: string[]; moods: string[]; decade?: string | null; year?: number | null; cover_art?: string | null
+  }) => post<{ ok: boolean; tagged_tracks: number; tag_ids: number[] }>('/music/classify/apply', body),
+  classifySuggestAll: (scope: 'rated' | 'all' = 'rated') =>
+    post<{ started: boolean } & ClassifyBulkStatus>(`/music/classify/suggest-all?scope=${scope}`),
+  classifySuggestAllStatus: () => get<ClassifyBulkStatus>('/music/classify/suggest-all/status'),
+  classifySuggestAllStop: () => post<ClassifyBulkStatus>('/music/classify/suggest-all/stop'),
+
   comments: (id: string, max = 30) => get<CommentsResponse>(`/video/${id}/comments`, { max }),
 
   // Invidious browse
@@ -378,7 +491,7 @@ export const api = {
 
   // Album ratings
   getAlbumRating: (albumKey: string) =>
-    get<{ rating: VideoRating | null } & Record<string, unknown>>(`/local/ratings/album/${encodeURIComponent(albumKey)}`),
+    get<{ rating: VideoRating | null } & Record<string, unknown>>(`/music/ratings/albums/${encodeURIComponent(albumKey)}`),
   setAlbumRating: (albumKey: string, body: {
     rating: VideoRating
     album_title: string
@@ -389,9 +502,9 @@ export const api = {
     playlist_title?: string
     video_ids?: string[]
   }) =>
-    post<{ ok: boolean; rating: VideoRating }>(`/local/ratings/album/${encodeURIComponent(albumKey)}`, body),
+    post<{ ok: boolean; rating: VideoRating }>(`/music/ratings/albums/${encodeURIComponent(albumKey)}`, body),
   removeAlbumRating: (albumKey: string) =>
-    del<{ ok: boolean }>(`/local/ratings/album/${encodeURIComponent(albumKey)}`),
+    del<{ ok: boolean }>(`/music/ratings/albums/${encodeURIComponent(albumKey)}`),
 
   // Crawler
   crawlerStatus: () => get<CrawlerStats>('/local/crawler/status'),
@@ -595,4 +708,55 @@ export const catApi = {
     post<ItemAssignment>(`${CAT}/channels/${channelId}/tags`, { tag_id }),
   removeChannelTag: (channelId: string, tagId: number) =>
     del<{ ok: boolean }>(`${CAT}/channels/${channelId}/tags/${tagId}`),
+}
+
+// ── Music categories ───────────────────────────────────────
+// Recommendations per music tag or tag-group (external discovery + library),
+// computed by recommenderr and proxied via ytmusic at /api/music/categories/*.
+
+export type MusicCategoryKind = 'tag' | 'group'
+
+export interface MusicCategoryGroup {
+  id: number
+  name: string
+  system_key?: string | null
+  position?: number
+}
+export interface MusicCategoryTag {
+  id: number
+  name: string
+  group_id: number | null
+  parent_id: number | null
+  kind?: string
+  track_count: number
+}
+export interface MusicCategoryCatalog {
+  groups: MusicCategoryGroup[]
+  tags: MusicCategoryTag[]
+}
+export interface MusicCategoryRec {
+  video_id: string
+  score: number
+  title?: string
+  artist?: string
+  album?: string | null
+  author?: string
+  author_id?: string
+  thumbnail?: string
+  duration?: number
+  /** 1 = external discovery (not already in your library), 0 = in-library. */
+  external?: number
+}
+export interface MusicCategoryRecResponse {
+  status: string
+  items: MusicCategoryRec[]
+  last_run_at: number | null
+}
+
+export const musicCatApi = {
+  catalog: () => get<MusicCategoryCatalog>('/music/categories'),
+  recommendations: (kind: MusicCategoryKind, refId: number, limit = 40) =>
+    get<MusicCategoryRecResponse>(`/music/categories/${kind}/${refId}/recommendations`, { limit }),
+  recompute: (kind: MusicCategoryKind, refId: number) =>
+    post<{ ok: boolean }>(`/music/categories/${kind}/${refId}/recompute`, {}),
 }

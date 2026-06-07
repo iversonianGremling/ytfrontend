@@ -228,6 +228,10 @@ export default function MusicSidebar() {
     if (selectedTagId == null) return null
     return flattenExpandedTags(tags, new Set(tags.map((n) => n.id)), 0, []).find((t) => t.id === selectedTagId)?.groupName ?? null
   }, [selectedTagId, tags])
+  const selectedTagName = useMemo(() => {
+    if (selectedTagId == null) return null
+    return flattenExpandedTags(tags, new Set(tags.map((n) => n.id)), 0, []).find((t) => t.id === selectedTagId)?.name ?? null
+  }, [selectedTagId, tags])
   const q = query.trim().toLowerCase()
   const filteredTags = q
     ? flattenExpandedTags(tags, new Set(tags.map((n) => n.id)), 0, [], nodeSorter).filter((tag) => `${tag.groupName} ${tag.name}`.toLowerCase().includes(q))
@@ -270,6 +274,8 @@ export default function MusicSidebar() {
               <button type="button" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-bg-3 p-0 text-[18px] leading-none text-text-2 hover:text-text" onClick={() => setAddMenuOpen((prev) => !prev)}>+</button>
               {addMenuOpen ? (
                 <div className="absolute right-0 top-9 z-[210] w-40 rounded-card border border-border/80 bg-bg-2 py-1 shadow-lg">
+                  <button type="button" onClick={() => { setAddMenuOpen(false); navigate('/music/categories') }} className="block w-full px-3 py-2 text-left text-[12px] text-text hover:bg-bg-3">Browse categories</button>
+                  <button type="button" onClick={() => { setAddMenuOpen(false); navigate('/music/classify') }} className="block w-full px-3 py-2 text-left text-[12px] text-text hover:bg-bg-3">Classify ratings</button>
                   <button type="button" onClick={() => { setAddMenuOpen(false); navigate('/music/library') }} className="block w-full px-3 py-2 text-left text-[12px] text-text hover:bg-bg-3">Manage folders/tags</button>
                   <button type="button" onClick={() => { setAddMenuOpen(false); navigate('/music/mixes') }} className="block w-full px-3 py-2 text-left text-[12px] text-text hover:bg-bg-3">New mix</button>
                 </div>
@@ -287,6 +293,24 @@ export default function MusicSidebar() {
             />
           </div>
         </div>
+
+        {/* Active-filter bar — shows the selected tag and clears the library filter. */}
+        {selectedTagId != null && (
+          <div className="flex items-center gap-2 border-b border-border/80 bg-accent/10 px-3 py-1.5">
+            <span className="min-w-0 flex-1 truncate text-[12px] leading-tight">
+              <span className="text-text-2">Filtering by: </span>
+              <span className="font-semibold text-accent">{selectedTagName ?? '…'}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setSelectedTagId(null)}
+              title="Clear filter"
+              className="flex shrink-0 items-center gap-1 rounded-full border border-border px-2 py-0.5 text-[11px] text-text-2 hover:text-text"
+            >
+              <span aria-hidden>✕</span> Clear
+            </button>
+          </div>
+        )}
 
         {loading ? (
           <div className="flex flex-1 items-center justify-center"><span className="spinner-sm">Loading…</span></div>

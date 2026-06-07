@@ -386,6 +386,11 @@ export interface QueueItem {
   thumbnail?: string
   duration?: number
   author?: string
+  /** Clean track/artist metadata (when known) used to seed per-track radio. */
+  track?: string
+  artist?: string
+  /** True when this item was appended automatically by radio auto-extend. */
+  fromRadio?: boolean
 }
 
 export interface QueueSource {
@@ -774,6 +779,8 @@ export interface MusicTopArtistStat {
   /** Present for /music/library/artists aggregates */
   artist_key?: string
   thumbnail?: string
+  /** Real artist photo resolved from Deezer/iTunes (cached); not a YouTube thumb. */
+  image?: string | null
 }
 
 export interface MusicTopAlbumStat {
@@ -781,6 +788,8 @@ export interface MusicTopAlbumStat {
   title: string
   artist?: string
   thumbnail?: string
+  /** Real album cover resolved from Deezer/iTunes (cached); not a YouTube thumb. */
+  cover_art?: string | null
   listens: number
   track_count: number
   last_played: number

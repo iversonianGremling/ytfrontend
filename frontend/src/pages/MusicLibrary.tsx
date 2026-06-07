@@ -30,7 +30,11 @@ function ArtistCard({
 }) {
   const navigate = useNavigate()
   const name = 'artist_name' in artist ? artist.artist_name : artist.artist
-  const image = 'image' in artist && artist.image ? artist.image : ('thumbnail' in artist ? artist.thumbnail : undefined)
+  // Prefer a real resolved photo; never fall back to a YouTube (/vi/) thumbnail.
+  const rawThumb = 'thumbnail' in artist ? artist.thumbnail : undefined
+  const image = ('image' in artist && artist.image)
+    ? artist.image
+    : (rawThumb && !rawThumb.includes('/vi/') ? rawThumb : undefined)
   const libraryMeta =
     'track_count' in artist && 'listens' in artist && !('created_at' in artist)
       ? `${artist.listens} plays · ${artist.track_count} tracks`
@@ -73,11 +77,16 @@ function AlbumCard({ album }: { album: MusicTopAlbumStat }) {
       onClick={() => navigate(musicAlbumLookupPath(album.title, album.artist))}
     >
       <div className="relative aspect-square overflow-hidden bg-bg-3">
-        {album.thumbnail ? (
-          <img src={album.thumbnail} alt={album.title} className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]" loading="lazy" />
-        ) : (
-          <div className="flex h-full w-full items-center justify-center text-4xl text-text-2">♫</div>
-        )}
+        {(() => {
+          // Real cover only — no YouTube (/vi/) thumbnails.
+          const cover = album.cover_art
+            || (album.thumbnail && !album.thumbnail.includes('/vi/') ? album.thumbnail : undefined)
+          return cover ? (
+            <img src={cover} alt={album.title} className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]" loading="lazy" />
+          ) : (
+            <div className="flex h-full w-full items-center justify-center text-4xl text-text-2">♫</div>
+          )
+        })()}
       </div>
       <div className="flex flex-col gap-1 p-2.5">
         <p className="line-clamp-2 text-[13px] font-semibold leading-[1.3] text-text">{album.title}</p>

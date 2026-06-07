@@ -7,6 +7,8 @@ import FetchStatusPanel from './FetchStatusPanel'
 
 interface MusicNavbarProps {
   onToggleQueue: () => void
+  /** Hide the queue toggle while the now-playing modal is open (it hosts its own queue). */
+  hideQueueButton?: boolean
 }
 
 type ResolvedInput =
@@ -78,7 +80,7 @@ function navIconClass(isActive: boolean) {
     : 'nav-chip h-9 w-9 justify-center px-0 py-0'
 }
 
-export default function MusicNavbar({ onToggleQueue }: MusicNavbarProps) {
+export default function MusicNavbar({ onToggleQueue, hideQueueButton }: MusicNavbarProps) {
   const location = useLocation()
   const navigate = useNavigate()
   const queueLength = useQueueStore((s) => s.queue.length)
@@ -204,7 +206,7 @@ export default function MusicNavbar({ onToggleQueue }: MusicNavbarProps) {
               <button
                 type="button"
                 onClick={handleClearSearch}
-                className="shrink-0 text-text-2/60 hover:text-text-2"
+                className="shrink-0 border-0 bg-transparent p-0 text-text-2/60 hover:bg-transparent hover:text-text hover:brightness-100"
                 aria-label="Clear search"
               >
                 <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
@@ -215,7 +217,7 @@ export default function MusicNavbar({ onToggleQueue }: MusicNavbarProps) {
 
         <FetchStatusPanel />
 
-        {queueLength > 0 ? (
+        {queueLength > 0 && !hideQueueButton ? (
           <button
             type="button"
             className="relative flex h-9 w-9 items-center justify-center rounded-full border border-border bg-bg-3 text-text-2 transition-colors duration-200 hover:border-accent hover:text-text"

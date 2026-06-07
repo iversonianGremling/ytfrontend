@@ -11,6 +11,8 @@ interface NavbarProps {
   watchOverlayActive?: boolean
   /** Contract the watch overlay back to the mini player (keeps playing). */
   onContractWatch?: () => void
+  /** Hide the queue toggle while the now-playing modal is open (it hosts its own queue). */
+  hideQueueButton?: boolean
 }
 
 type ResolvedInput =
@@ -113,7 +115,7 @@ function navIconClass(isActive: boolean) {
   return isActive ? 'nav-chip nav-chip-active h-9 w-9 justify-center px-0 py-0' : 'nav-chip h-9 w-9 justify-center px-0 py-0'
 }
 
-export default function Navbar({ onToggleQueue, watchOverlayActive, onContractWatch }: NavbarProps) {
+export default function Navbar({ onToggleQueue, watchOverlayActive, onContractWatch, hideQueueButton }: NavbarProps) {
   const location = useLocation()
   const navigate = useNavigate()
   const queueLength = useQueueStore((s) => s.queue.length)
@@ -290,7 +292,7 @@ export default function Navbar({ onToggleQueue, watchOverlayActive, onContractWa
           </svg>
         </button>
 
-        {queueLength > 0 ? (
+        {queueLength > 0 && !hideQueueButton ? (
           <button
             type="button"
             className="relative flex h-9 w-9 items-center justify-center rounded-full border border-border bg-bg-3 text-text-2 transition-colors duration-200 hover:border-accent hover:text-text"

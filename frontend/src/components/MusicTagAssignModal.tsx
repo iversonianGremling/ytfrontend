@@ -313,12 +313,12 @@ export default function MusicTagAssignModal({
     return createPortal(
       <>
         {/* transparent click-catcher to dismiss */}
-        <div className="fixed inset-0 z-[400]" onClick={onClose} />
+        <div className="fixed inset-0 z-[600]" onClick={onClose} />
         <div
           role="dialog"
           aria-modal="true"
           aria-labelledby="music-tag-assign-title"
-          className="fixed z-[401]"
+          className="fixed z-[601]"
           style={{ bottom: pos.bottom, left: pos.left }}
         >
           {card}
@@ -330,7 +330,7 @@ export default function MusicTagAssignModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[400] flex items-center justify-center bg-black/72 px-3 py-6 backdrop-blur-sm sm:px-4"
+      className="fixed inset-0 z-[600] flex items-center justify-center bg-black/72 px-3 py-6 backdrop-blur-sm sm:px-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="music-tag-assign-title"

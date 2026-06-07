@@ -499,6 +499,9 @@ function MusicTrackCard({ match }: { match: MusicTrackMatch }) {
               <button type="button" role="menuitem" className={musicOverflowMenuItemClass} onClick={() => { playNext(queueItem); close() }}>
                 <NextIcon /><span>Play next</span>
               </button>
+              <button type="button" role="menuitem" className={musicOverflowMenuItemClass} onClick={() => { startRadioFromTrack(queueItem, { title: queueItem.title, thumbnail: queueItem.thumbnail, artist: match.artist, track: match.track, duration: queueItem.duration }); close() }}>
+                <RadioMenuIcon /><span>Start radio</span>
+              </button>
               <div className="border-t border-border/60 px-2 py-2">
                 <VideoOrganizerButton
                   video={{
@@ -935,6 +938,15 @@ function NextIcon({ large }: { large?: boolean }) {
   )
 }
 
+function RadioMenuIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M7.76 16.24a6 6 0 0 1 0-8.48M16.24 7.76a6 6 0 0 1 0 8.48M4.93 19.07a10 10 0 0 1 0-14.14M19.07 4.93a10 10 0 0 1 0 14.14" />
+      <circle cx="12" cy="12" r="2" />
+    </svg>
+  )
+}
+
 function ThumbUpIcon() {
   return (
     <svg viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -977,7 +989,7 @@ function MoreVerticalIcon() {
 }
 
 const musicOverflowMenuItemClass =
-  'flex w-full items-center gap-3 rounded-control px-3 py-2.5 text-left text-[13px] leading-snug text-text transition-colors hover:bg-white/8 active:bg-white/[0.12] disabled:cursor-not-allowed disabled:opacity-50'
+  'flex w-full items-center gap-3 rounded-control px-3 py-2.5 text-left text-[13px] leading-snug text-text transition-colors hover:bg-bg-3/70 active:bg-bg-3 disabled:cursor-not-allowed disabled:opacity-50'
 
 function MusicRowOverflowMenu({
   title = 'More actions',
@@ -1015,7 +1027,7 @@ function MusicRowOverflowMenu({
     <div ref={rootRef} className="relative">
       <button
         type="button"
-        className="flex h-10 w-10 shrink-0 items-center justify-center border-0 bg-transparent text-text-2 transition-colors hover:text-text"
+        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-0 bg-transparent p-0 text-text-2 transition-colors duration-200 hover:bg-bg-3/80 hover:text-text"
         aria-expanded={open}
         aria-haspopup="menu"
         title={title}
@@ -1026,7 +1038,7 @@ function MusicRowOverflowMenu({
       {open ? (
         <div
           role="menu"
-          className={`absolute top-full z-[60] mt-1.5 min-w-[240px] max-w-[min(290px,calc(100vw-2rem))] overflow-hidden rounded-control border border-white/[0.06] bg-[rgba(20,24,34,0.99)] py-1.5 shadow-[0_12px_44px_rgba(0,0,0,0.7)] backdrop-blur-xl ${align === 'left' ? 'left-0' : 'right-0'}`}
+          className={`pop-in absolute top-full z-[60] mt-1.5 min-w-[240px] max-w-[min(290px,calc(100vw-2rem))] overflow-hidden rounded-panel border border-border bg-bg-2 p-1.5 shadow-[0_14px_44px_rgba(0,0,0,0.5)] ${align === 'left' ? 'left-0' : 'right-0'}`}
         >
           {children(close)}
         </div>
@@ -1262,7 +1274,37 @@ function toMusicQueueItem(item: MusicLibraryItem): QueueItem {
     thumbnail: item.thumbnail,
     duration: item.duration,
     author: item.artist || item.author,
+    track: item.track,
+    artist: item.artist,
   }
+}
+
+/**
+ * Play a single track immediately and turn on endless per-track radio so the
+ * queue auto-extends with similar music (see useRadioAutoExtend).
+ */
+function startRadioFromTrack(
+  item: QueueItem,
+  meta: { title?: string; thumbnail?: string; artist?: string; track?: string; duration?: number } = {},
+) {
+  const seedItem: QueueItem = {
+    ...item,
+    artist: meta.artist ?? item.artist,
+    track: meta.track ?? item.track,
+  }
+  unlockAutoplay()
+  usePlayerStore.getState().activatePlayer(seedItem.videoId, {
+    title: meta.title ?? seedItem.title,
+    thumbnail: meta.thumbnail ?? seedItem.thumbnail,
+    mediaKind: 'music',
+    artist: meta.artist ?? seedItem.artist ?? seedItem.author ?? undefined,
+    track: meta.track ?? seedItem.track,
+    duration: meta.duration ?? seedItem.duration,
+    preferClientNowPlaying: true,
+  })
+  const q = useQueueStore.getState()
+  q.playQueue([seedItem], 0)
+  q.setRadioActive(true)
 }
 
 function uniqueMusicItems(items: MusicLibraryItem[]) {
@@ -1914,8 +1956,12 @@ function MusicLibraryCard({
                 <NextIcon />
                 <span>Play next</span>
               </button>
+              <button type="button" role="menuitem" className={musicOverflowMenuItemClass} onClick={() => { startRadioFromTrack(queueItem, { title: queueItem.title, thumbnail: queueItem.thumbnail, artist: item.artist, track: item.track, duration: item.duration }); close() }}>
+                <RadioMenuIcon />
+                <span>Start radio</span>
+              </button>
 
-              {(artistPath || albumPath) && <div className="mx-2 my-1 border-t border-white/[0.08]" />}
+              {(artistPath || albumPath) && <div className="mx-2 my-1 border-t border-border" />}
 
               {artistPath ? (
                 <button type="button" role="menuitem" className={musicOverflowMenuItemClass} onClick={() => { navigate(artistPath); close() }}>
@@ -1937,18 +1983,18 @@ function MusicLibraryCard({
                 </button>
               ) : null}
 
-              <div className="mx-2 my-1 border-t border-white/[0.08]" />
+              <div className="mx-2 my-1 border-t border-border" />
 
               <div className="px-1.5 py-0.5">
                 <VideoOrganizerButton
                   video={{ video_id: item.video_id, title, thumbnail: item.thumbnail, duration: item.duration, author: item.author, author_id: item.author_id }}
-                  buttonClassName="w-full justify-start rounded-control border-transparent bg-transparent px-2.5 py-2.5 text-[13px] font-normal text-text hover:bg-white/8"
+                  buttonClassName="w-full justify-start rounded-control border-transparent bg-transparent px-2.5 py-2.5 text-[13px] font-normal text-text hover:bg-bg-3/70"
                   onPanelOpen={close}
                 />
               </div>
 
               {(item.source_playlist_title || (recommended && item.source_video_id) || recommended) && (
-                <div className="mx-2 my-1 border-t border-white/[0.08]" />
+                <div className="mx-2 my-1 border-t border-border" />
               )}
 
               {item.source_playlist_title ? (
@@ -1986,7 +2032,7 @@ function MusicLibraryCard({
                 <span>Why is this here?</span>
               </button>
 
-              <div className="mx-2 my-1 border-t border-white/[0.08]" />
+              <div className="mx-2 my-1 border-t border-border" />
 
               <button
                 type="button"
@@ -2610,7 +2656,7 @@ export default function Music({ embedded = false }: { embedded?: boolean } = {})
   const [visibleLibraryItems, setVisibleLibraryItems] = useState<MusicLibraryItem[]>([])
   const [visibleLibraryTotal, setVisibleLibraryTotal] = useState(0)
   const [libraryLoading, setLibraryLoading] = useState(false)
-  const [tagQueueBusy, setTagQueueBusy] = useState<'play' | 'shuffle' | null>(null)
+  const [tagQueueBusy, setTagQueueBusy] = useState<'play' | 'shuffle' | 'radio' | null>(null)
   const [tagQueueError, setTagQueueError] = useState<string | null>(null)
   const groupDropdownRef = useRef<HTMLDivElement | null>(null)
   const rowRefs = useRef<Record<string, HTMLDivElement | null>>({})
@@ -2848,7 +2894,7 @@ export default function Music({ embedded = false }: { embedded?: boolean } = {})
     return uniqueMusicItems(collected)
   }
 
-  async function handlePlayTag(mode: 'play' | 'shuffle') {
+  async function handlePlayTag(mode: 'play' | 'shuffle' | 'radio') {
     if (!activeTag || tagQueueBusy) return
     setTagQueueBusy(mode)
     setTagQueueError(null)
@@ -2859,7 +2905,7 @@ export default function Music({ embedded = false }: { embedded?: boolean } = {})
       }
 
       const queueItems = items.map(toMusicQueueItem)
-      const nextQueue = mode === 'shuffle' ? shuffleQueueItems(queueItems) : queueItems
+      const nextQueue = mode === 'play' ? queueItems : shuffleQueueItems(queueItems)
       const source = buildTagQueueSource(
         activeTag,
         findTagTrail(musicTags, activeTag.id) ?? [activeTag],
@@ -2885,6 +2931,7 @@ export default function Music({ embedded = false }: { embedded?: boolean } = {})
         })
       }
       playQueue(nextQueue, 0, source)
+      if (mode === 'radio') useQueueStore.getState().setRadioActive(true)
     } catch (error) {
       setTagQueueError(error instanceof Error ? error.message : 'Failed to queue this tag')
     } finally {
@@ -3078,8 +3125,15 @@ export default function Music({ embedded = false }: { embedded?: boolean } = {})
       {isSearchView ? (
         <>
           <div className="mb-5 flex items-center gap-3">
-            <button type="button" className="secondary px-3 py-2 text-[12px]" onClick={handleBack}>
-              ← Back
+            <button
+              type="button"
+              className="shrink-0 border-0 bg-transparent p-1 text-text-2 transition-colors hover:text-text"
+              onClick={handleBack}
+              aria-label="Back"
+            >
+              <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="m15 18-6-6 6-6" />
+              </svg>
             </button>
             <div className="min-w-0">
               <p className="text-[10px] uppercase tracking-[0.2em] text-text-2">Query</p>
@@ -3379,7 +3433,7 @@ export default function Music({ embedded = false }: { embedded?: boolean } = {})
                         <div className="flex shrink-0 flex-wrap items-center gap-2">
                           <button
                             type="button"
-                            className="flex items-center gap-2 rounded-full bg-accent px-4 py-2 text-[13px] font-semibold text-on-accent transition-colors hover:bg-accent-hover disabled:opacity-50"
+                            className="flex items-center gap-2 rounded-full bg-accent px-4 py-2 text-[13px] font-semibold text-on-accent transition-colors hover:bg-accent-hover hover:text-on-accent hover:brightness-100 disabled:opacity-50"
                             onClick={() => void handlePlayTag('play')}
                             disabled={tagQueueBusy != null}
                             title={libraryMode === 'recommended' ? 'Play recommendations' : 'Play tag'}
@@ -3403,6 +3457,19 @@ export default function Music({ embedded = false }: { embedded?: boolean } = {})
                               <polyline points="13 10 15 12 13 14" />
                             </svg>
                             {tagQueueBusy === 'shuffle' ? 'Shuffling\u2026' : 'Shuffle'}
+                          </button>
+                          <button
+                            type="button"
+                            className="flex items-center gap-2 rounded-full border border-border bg-transparent px-4 py-2 text-[13px] font-semibold text-text transition-colors hover:border-accent/40 hover:text-accent disabled:opacity-50"
+                            onClick={() => void handlePlayTag('radio')}
+                            disabled={tagQueueBusy != null}
+                            title={libraryMode === 'recommended' ? 'Start radio from recommendations' : 'Start radio from this tag'}
+                          >
+                            <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                              <path d="M7.76 16.24a6 6 0 0 1 0-8.48M16.24 7.76a6 6 0 0 1 0 8.48M4.93 19.07a10 10 0 0 1 0-14.14M19.07 4.93a10 10 0 0 1 0 14.14" />
+                              <circle cx="12" cy="12" r="2" />
+                            </svg>
+                            {tagQueueBusy === 'radio' ? 'Starting' : 'Radio'}
                           </button>
                         </div>
                       </div>

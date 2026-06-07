@@ -7,17 +7,28 @@ import MusicAlbum from './pages/MusicAlbum'
 import MusicLibrary from './pages/MusicLibrary'
 import MusicStats from './pages/MusicStats'
 import MixDetailPage, { MixesListPage } from './pages/Mixes'
+import MusicCategories from './pages/MusicCategories'
+import MusicClassify from './pages/MusicClassify'
 import MusicPlayer from './components/MusicPlayer'
 import { useQueueStore } from './stores/queue'
 import MusicSidebar from './components/MusicSidebar'
 import { usePlayerStore } from './stores/player'
 import MusicNavbar from './components/MusicNavbar'
 import { api } from './lib/api'
+import { useRadioAutoExtend } from './lib/useRadioAutoExtend'
+import { activateQueueItem } from './lib/queueNav'
+
+/** Jump to a queue index and start playing that track (music has no queue→player bridge). */
+function selectQueueIndex(i: number) {
+  useQueueStore.getState().setQueueIndex(i)
+  activateQueueItem(useQueueStore.getState().queue[i])
+}
 
 // How often to poll recommenderr's music feed generation to detect recomputes.
 const MUSIC_VERSION_POLL_MS = 30 * 1000
 
 export default function MusicApp() {
+  useRadioAutoExtend()
   const location = useLocation()
   // Last music feed generation seen; a change means recommenderr recomputed
   // music recs, so recommended views should re-fetch (see Music.tsx listeners).
@@ -88,9 +99,10 @@ export default function MusicApp() {
     ? (queueExpanded ? 'xl:right-[340px]' : 'xl:right-[56px]')
     : 'xl:right-0'
 
-  // Expanded: flex-col so player (flex-1) sits above the queue section (shrink-0)
+  // Expanded: a dimmed modal (backdrop sibling below) so the page chrome stays
+  // visible behind it. flex-col so player (flex-1) sits above the queue (shrink-0).
   const playerRootClass = playerExpanded
-    ? 'fixed left-0 right-0 bottom-0 top-[calc(3.5rem+1px)] z-[490] flex flex-col bg-bg'
+    ? 'fixed inset-x-2 top-[calc(3.5rem+0.5rem)] bottom-2 z-[490] flex flex-col overflow-hidden rounded-2xl border border-border bg-bg shadow-[0_24px_80px_rgba(0,0,0,0.6)] sm:inset-x-auto sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:max-h-[88vh] sm:w-[min(94vw,1040px)] sm:-translate-x-1/2 sm:-translate-y-1/2'
     : effectiveMini
       ? effectiveBottomBar
         ? 'fixed inset-x-0 bottom-0 z-[220]'
@@ -195,7 +207,7 @@ export default function MusicApp() {
 
   return (
     <div className="flex min-h-screen min-h-[100dvh] flex-col">
-      <MusicNavbar onToggleQueue={handleQueueToggle} />
+      <MusicNavbar onToggleQueue={handleQueueToggle} hideQueueButton={playerExpanded} />
 
       <div className="flex w-full flex-1 min-h-0">
         <MusicSidebar />
@@ -210,6 +222,14 @@ export default function MusicApp() {
               }`}
             >
               {persistentVideoId ? (
+                <>
+                {playerExpanded ? (
+                  <div
+                    className="fixed inset-0 z-[480] bg-black/70 backdrop-blur-sm"
+                    onClick={collapsePlayer}
+                    aria-hidden="true"
+                  />
+                ) : null}
                 <div
                   className={playerRootClass}
                   style={
@@ -259,11 +279,12 @@ export default function MusicApp() {
                         </p>
                       </div>
                       <div className="flex-1 overflow-hidden">
-                        <QueuePanel onSelectVideo={(i) => { setQueueIndex(i) }} />
+                        <QueuePanel onSelectVideo={(i) => { selectQueueIndex(i) }} />
                       </div>
                     </div>
                   )}
                 </div>
+                </>
               ) : null}
 
               <Routes>
@@ -272,6 +293,9 @@ export default function MusicApp() {
                 <Route path="/music/artist/:artistName" element={<MusicArtist />} />
                 <Route path="/music/album/:albumKey" element={<MusicAlbum />} />
                 <Route path="/music/stats" element={<MusicStats />} />
+                <Route path="/music/categories" element={<MusicCategories />} />
+                <Route path="/music/classify" element={<MusicClassify />} />
+                <Route path="/music/categories/:kind/:id" element={<MusicCategories />} />
                 <Route path="/music/mixes" element={<MixesListPage />} />
                 <Route path="/music/mixes/:mixId" element={<MixDetailPage />} />
                 <Route path="*" element={<Navigate to="/music" replace />} />
@@ -306,7 +330,7 @@ export default function MusicApp() {
                         <span className="block transition-transform duration-200">›</span>
                       </button>
                     </div>
-                    <QueuePanel onSelectVideo={(i) => { setQueueIndex(i) }} />
+                    <QueuePanel onSelectVideo={(i) => { selectQueueIndex(i) }} />
                   </div>
                 ) : (
                   <div className="flex h-full w-full flex-col items-center border border-border/80 bg-bg-2 px-2 py-3">
@@ -346,7 +370,7 @@ export default function MusicApp() {
                         <span className="block transition-transform duration-200">›</span>
                       </button>
                     </div>
-                    <QueuePanel onSelectVideo={(i) => { setQueueIndex(i); setShowQueue(false) }} />
+                    <QueuePanel onSelectVideo={(i) => { selectQueueIndex(i); setShowQueue(false) }} />
                   </aside>
                 </>
               ) : null}
