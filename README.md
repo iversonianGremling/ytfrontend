@@ -1,36 +1,65 @@
 # ytfrontend
 
-A self-hosted alternative for both youtube and spotify. Uses [Invidious](https://github.com/iv-org/invidious) for discovery and metadata, [yt-dlp](https://github.com/yt-dlp/yt-dlp) for reliable stream extraction, and a FastAPI backend + React UI that live together in this repo. The project is still in development state.
-
----
-
-## Screenshots
+A self-hosted YouTube **and** Spotify in one app. It pulls everything from YouTube — discovery and
+metadata through [Invidious](https://github.com/iv-org/invidious), streams through
+[yt-dlp](https://github.com/yt-dlp/yt-dlp) — but gives video its own watch UI and audio a Spotify-style
+music library (artists, albums, genres, vinyl now-playing). A FastAPI backend and a React frontend live
+together in one repo. It runs; it's also still actively developed.
 
 ![Home feed](docs/screenshots/feed.png)
-_Figure 1 — Feed/homepage_
+_The feed — a personalized grid seeded by your ratings and watch history._
+
+![Music view](docs/screenshots/music.png)
+_Music mode — the library organized by artist / album / genre, with per-track ratings._
+
 ![Watch page](docs/screenshots/watch.png)
-_Figure 2 — Watch view_
-![Music mode](docs/screenshots/music.png)
-_Figure 3 — Music view_
+_The watch page — player, recommendations, comments, and metadata._
 
----
+## Run it
 
-## Features
+You need Python 3.11+, Node 20, `ffmpeg`, `yt-dlp`, and a reachable [Invidious](https://github.com/iv-org/invidious) instance.
 
-- **Video playback** — yt-dlp stream extraction with ffmpeg mux fallback; quality selection
-- **Music mode** — vinyl/cover-art shell for pure-audio tracks; Bandcamp integration
-- **Personalized feed** — Personalized PageRank (PPR) over the recommendation graph, seeded by your ratings
-- **Semantic recommendations** — content-based filtering with local text embeddings (ollama); a Rocchio "taste vector" (liked − disliked) blended alongside PPR / cosine / serendipity, each tunable on the pipeline canvas
-- **Topic suppression** — one tap on the dislike button to filter out any of a video's tags (e.g. a game or genre) so that topic stops appearing in your video feed *and* music recommendations
-- **Live recompute sync** — editing weights/filters auto-clears and re-warms the feed/music caches so the UI reflects pipeline changes without a manual reload
-- **Subscriptions** — RSS-based subscription feed with per-channel crawling
-- **Watch history & liked videos** — local SQLite; import from Google Takeout
-- **Playlists & queue** — persistent queue, named playlists, "Watch Later" / "Listen Later"
-- **Music metadata** — MusicBrainz / Spotify / Deezer artist & album resolution
-- **Categories** — AI-assisted video categorization with category-scoped recommendation panels
-- **MPV integration** — cast to a local mpv instance from the UI
+```bash
+# backend
+cd backend
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env          # set INVIDIOUS_URL, LISTEN_HOST/PORT, LASTFM_KEY, DISCOGS_TOKEN
+uvicorn main:app --host 0.0.0.0 --port 8080
 
----
+# frontend (separate terminal)
+cd frontend
+npm install
+npm run dev                   # Vite on :5173, proxies /api → :8080
+```
+
+`npm run build` writes `frontend/dist/`, which the backend serves directly — after a build the new
+version is live with no restart. The music app builds separately (`npm run dev:music` / `build:music`,
+served under `/music/`).
+
+| Variable | Description |
+| --- | --- |
+| `INVIDIOUS_URL` | URL of your Invidious instance |
+| `LISTEN_HOST` / `LISTEN_PORT` | Backend bind address / port |
+| `LASTFM_KEY`, `DISCOGS_TOKEN` | Music-metadata API keys |
+| `YTDLP_CACHE_TTL` | Stream-URL cache TTL, seconds |
+
+## What it does
+
+- **Video** — yt-dlp stream extraction with an ffmpeg mux fallback and quality selection; a watch page
+  with recommendations, comments, ratings, and editable metadata.
+- **Music** — a full library view (artists/albums/genres/playlists) and a vinyl/cover-art shell for
+  pure-audio tracks, with a Bandcamp fallback when a YouTube source isn't usable. Artist and album
+  metadata is resolved against MusicBrainz / Spotify / Deezer / Last.fm.
+- **Personalized feed** — Personalized PageRank over a recommendation graph built from your ratings and
+  watch history, blended with semantic recommendations: local text embeddings (ollama) plus a Rocchio
+  "taste vector" (liked − disliked). The PPR / cosine / serendipity mix is tunable, and editing the
+  weights auto-rewarms the feed and music caches so the change shows without a reload.
+- **Topic suppression** — one tap on dislike filters a video's tag (a game, a genre) out of both the
+  video feed and music recommendations.
+- **The rest** — RSS-based subscriptions with per-channel crawling, local watch history and likes
+  (SQLite, importable from Google Takeout), persistent queue and named playlists, AI-assisted categories
+  with per-category recommendation panels, and casting to a local mpv instance.
 
 ## Architecture
 
@@ -41,101 +70,28 @@ Browser
         ▼
   FastAPI backend (backend/)
         ├── /api/video  — yt-dlp stream extraction + proxy
-        ├── /api/feed   — PPR feed, subscription crawl
-        ├── /api/music  — MusicBrainz / Bandcamp / Spotify
-        ├── /api/local  — history, liked, playlists, ratings
-        └── /api/…      — search, comments, categories, auth
+        ├── /api/music  — MusicBrainz / Bandcamp / Spotify / Deezer
+        ├── /api/local  — history, likes, playlists, ratings, categories
+        └── /api/…      — search, comments, invidious proxy, mpv, auth
 ```
 
----
-
-## Monorepo layout
+The backend runs several workers on startup — a subscription crawler that grows the recommendation
+graph, a music-metadata enricher, an artist-release radar, and a Google Takeout import queue. When
+yt-dlp and Invidious get IP-blocked, an in-tree `camoufox_proxy` service fetches through a stealth
+browser as a fallback.
 
 ```
 ytfrontend/
-├── backend/          # FastAPI + Python services
-│   ├── main.py
-│   ├── routers/
-│   └── services/
-├── frontend/         # React 18 + TypeScript + Vite + Tailwind
-│   ├── src/
-│   │   ├── components/
-│   │   ├── pages/
-│   │   ├── stores/
-│   │   └── lib/
-│   └── package.json
-└── docs/
-    └── screenshots/
+├── backend/          # FastAPI: main.py, routers/, services/ (ppr_engine, ytdlp, music_*, crawler …)
+├── frontend/         # React 18 + TS + Vite + Tailwind: components/, pages/, stores/ (Zustand), lib/
+├── camoufox_proxy/   # stealth-browser fallback fetcher
+└── docs/screenshots/
 ```
 
----
+## Notes for hacking on it
 
-## Stack
-
-| Layer    | Tech                                        |
-| -------- | ------------------------------------------- |
-| Backend  | Python 3 + FastAPI                          |
-| Frontend | React 18 + TypeScript + Vite + Tailwind CSS |
-| State    | Zustand                                     |
-| Routing  | React Router v6                             |
-| Streams  | yt-dlp + ffmpeg                             |
-| Metadata | Invidious API, MusicBrainz, Spotify, Deezer |
-| Database | SQLite (via `aiosqlite`)                    |
-| Music    | Bandcamp download, AcoustID recognition     |
-
----
-
-## Setup
-
-### Prerequisites
-
-- Python 3.11+
-- Node.js 20 LTS
-- ffmpeg
-- yt-dlp
-- A running [Invidious](https://github.com/iv-org/invidious) instance
-
-### Backend
-
-```bash
-cd backend
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-
-# Copy and fill in env vars
-cp .env.example .env
-
-uvicorn main:app --host 0.0.0.0 --port 8000
-```
-
-**Required env vars** (see `.env.example`):
-
-| Variable          | Description                      |
-| ----------------- | -------------------------------- |
-| `INVIDIOUS_URL`   | URL of your Invidious instance   |
-| `LISTEN_HOST`     | Backend bind address             |
-| `LISTEN_PORT`     | Backend port                     |
-| `LASTFM_KEY`      | Last.fm API key (music metadata) |
-| `DISCOGS_TOKEN`   | Discogs token (music metadata)   |
-| `YTDLP_CACHE_TTL` | Stream URL cache TTL in seconds  |
-
-### Frontend
-
-```bash
-cd frontend
-npm install
-npm run dev       # dev server with hot reload
-npm run build     # production build → dist/
-```
-
-The backend serves `frontend/dist/` as static files — after `npm run build` the new version is live immediately, no restart needed.
-
----
-
-## Development notes
-
-- The backend runs several background workers on startup: subscription crawler, music metadata worker, artist release radar, Google Takeout import queue
-- PPR scores are computed incrementally as the recommendation graph grows from crawler runs
-- Music tracks are detected via `isMusicTrack` (derived from `info.track` or `info.is_music_video`)
-- The player switches to vinyl/cover-art mode (`showMusicShell`) for pure-audio content
+- Music tracks are detected via `isMusicTrack` (from `info.track` or `info.is_music_video`); the player
+  switches to the vinyl shell (`showMusicShell`) for pure audio.
+- PPR scores are computed incrementally as the graph grows from crawler runs.
+- The big files are `frontend/src/components/Player.tsx`, `pages/Watch.tsx`, `pages/Feed.tsx`, and
+  `pages/Music.tsx`; backend persistence is centralized in `backend/services/database.py`.
